@@ -1,0 +1,78 @@
+import type {
+  EvidenceStatus,
+  ImpactNodeType,
+  RelationshipClassification,
+} from './types.js';
+
+export const RELATIONSHIP_CLASSIFICATIONS: readonly RelationshipClassification[] = [
+  'CONFIRMED',
+  'POTENTIAL',
+  'UNKNOWN',
+] as const;
+
+export const EVIDENCE_STATUSES: readonly EvidenceStatus[] = [
+  'CURRENT',
+  'OUTDATED',
+  'MISSING',
+  'CONFLICTING',
+] as const;
+
+export const IMPACT_NODE_TYPES: readonly ImpactNodeType[] = [
+  'COMPONENT',
+  'VEHICLE_VARIANT',
+  'SPECIFICATION',
+  'VALIDATION_PROCEDURE',
+  'QUALITY_INVESTIGATION',
+] as const;
+
+/**
+ * Precedence order when combining multiple relationship classifications along a path
+ * or across duplicate paths.
+ *
+ * Rules:
+ * - Along a single path, a chain cannot be stronger than its weakest link:
+ *   UNKNOWN > POTENTIAL > CONFIRMED (weakest dominates along a path).
+ * - Across multiple paths to the same node, a CONFIRMED path confirms reachability,
+ *   while POTENTIAL beats UNKNOWN. Never silently promote POTENTIAL/UNKNOWN to CONFIRMED
+ *   unless an explicit CONFIRMED path exists.
+ */
+export const CLASSIFICATION_PATH_WEAKNESS_RANK: Record<
+  RelationshipClassification,
+  number
+> = {
+  CONFIRMED: 0,
+  POTENTIAL: 1,
+  UNKNOWN: 2,
+};
+
+/**
+ * Precedence order for summarizing evidence status across a finding's evidence IDs.
+ * Higher number = higher severity gap that must surface to engineers.
+ */
+export const EVIDENCE_SEVERITY_RANK: Record<EvidenceStatus, number> = {
+  CURRENT: 0,
+  OUTDATED: 1,
+  MISSING: 2,
+  CONFLICTING: 3,
+};
+
+export const RESOLVER_OPERATIONS = {
+  GET_HEALTH: 'getHealth',
+  REGISTER_CHANGE: 'registerChange',
+  GET_CHANGE: 'getChange',
+  LIST_CHANGES: 'listChanges',
+  ANALYZE_CHANGE: 'analyzeChange',
+  GET_ASSESSMENT: 'getAssessment',
+  GET_EVIDENCE: 'getEvidence',
+  PROPOSE_REMEDIATION: 'proposeRemediation',
+  RECORD_REMEDIATION_DECISION: 'recordRemediationDecision',
+  CREATE_REMEDIATION: 'createRemediation',
+  INVESTIGATE_WITH_ROVO: 'investigateWithRovo',
+} as const;
+
+export const ROVO_GUARDRAILS: readonly string[] = [
+  'Rovo is read-only and explains only retrieved PARTSCOPE assessment records.',
+  'Rovo must never invent evidence or alter CONFIRMED/POTENTIAL/UNKNOWN labels.',
+  'Rovo cannot approve engineering substitutions or certify vehicle safety.',
+  'Jira issue creation requires explicit human approval recorded server-side.',
+] as const;

@@ -1,0 +1,32 @@
+{
+  "name": "partscope",
+  "version": "0.1.0",
+  "private": true,
+  "description": "PARTSCOPE — Automotive Engineering Change Intelligence (Atlassian Forge)",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "typecheck:ui": "npm --prefix src/frontend run typecheck",
+    "lint": "eslint src tests",
+    "test": "vitest run",
+    "build:backend": "tsc -p tsconfig.build.json",
+    "build:ui": "npm --prefix src/frontend run build",
+    "build": "npm run build:backend && npm run build:ui",
+    "forge:lint": "forge lint",
+    "forge:deploy": "forge deploy",
+    "forge:install": "forge install"
+  },
+  "dependencies": {
+    "@forge/api": "^8.6.0",
+    "@forge/kvs": "^2.1.4",
+    "@forge/resolver": "^2.0.2"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.24.0",
+    "@types/node": "^22.14.0",
+    "eslint": "^9.24.0",
+    "typescript": "^5.8.2",
+    "typescript-eslint": "^8.29.0",
+    "vitest": "^3.1.1"
+  }
+}

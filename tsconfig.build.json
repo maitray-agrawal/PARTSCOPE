@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "rootDir": "src",
+    "outDir": "dist/backend",
+    "declaration": true
+  },
+  "include": ["src/index.ts", "src/shared/**/*.ts", "src/engine/**/*.ts", "src/backend/**/*.ts", "src/rovo/**/*.ts"]
+}
