@@ -191,4 +191,98 @@ describe('Engineering Component Integrity (ChangeService, ComponentService, Asse
       })
     ).rejects.toMatchObject({ code: 'STORAGE_ERROR' });
   });
+
+  it('13. handles component resolution precedence and rejects ambiguous code/ID matches cleanly', async () => {
+    const storage = new InMemoryStorageAdapter();
+    const datasetWithCollisions: DependencyDataset = {
+      datasetId: 'ds-ambiguity-test',
+      version: '1.0.0',
+      nodes: [
+        {
+          id: 'COMP-ALPHA',
+          code: 'SHARED-CODE',
+          name: 'Alpha Connector',
+          type: 'COMPONENT',
+        },
+        {
+          id: 'COMP-BETA',
+          code: 'SHARED-CODE',
+          name: 'Beta Connector',
+          type: 'COMPONENT',
+        },
+        {
+          id: 'X-CODE',
+          code: 'CANONICAL-X',
+          name: 'Exact ID Priority Component',
+          type: 'COMPONENT',
+        },
+        {
+          id: 'COMP-OTHER',
+          code: 'X-CODE',
+          name: 'Colliding Code Component',
+          type: 'COMPONENT',
+        },
+        {
+          id: 'COMP-CASE-A',
+          code: 'UNIQUE-A',
+          name: 'Case Variant A',
+          type: 'COMPONENT',
+        },
+        {
+          id: 'comp-case-a',
+          code: 'UNIQUE-B',
+          name: 'Case Variant B',
+          type: 'COMPONENT',
+        },
+        {
+          id: 'SPEC-SHARED',
+          code: 'SPEC-1',
+          name: 'Spec Node',
+          type: 'SPECIFICATION',
+        },
+      ],
+      dependencies: [],
+      evidence: [],
+    };
+    await storage.set('dataset:active', datasetWithCollisions);
+    const container = createPartscopeContainer(storage, unusedJira);
+
+    // Exact ID wins over colliding code on another node
+    const exactMatch = await container.componentService.resolveComponent('X-CODE');
+    expect(exactMatch.id).toBe('X-CODE');
+
+    // Exact ID priority also works for canonical casing even when case-insensitive ID sibling exists
+    const exactCaseMatch = await container.componentService.resolveComponent('comp-case-a');
+    expect(exactCaseMatch.id).toBe('comp-case-a');
+
+    // Unique code match works
+    const codeMatch = await container.componentService.resolveComponent('unique-a');
+    expect(codeMatch.id).toBe('COMP-CASE-A');
+
+    // Duplicate component code -> CONFLICT (never picks first match arbitrarily)
+    await expect(
+      container.componentService.resolveComponent('SHARED-CODE')
+    ).rejects.toMatchObject({ code: 'CONFLICT' });
+
+    // Duplicate case-insensitive ID match when exact ID is absent -> CONFLICT
+    await expect(
+      container.componentService.resolveComponent('Comp-Case-A')
+    ).rejects.toMatchObject({ code: 'CONFLICT' });
+
+    // Registration rejects ambiguous component references too
+    await expect(
+      container.changeService.registerChange({
+        changeReference: 'SCN-AMBIG',
+        supplier: 'Apex',
+        oldComponentId: 'SHARED-CODE',
+        proposedComponentId: 'UNIQUE-A',
+        summary: 'Ambiguous old component',
+      })
+    ).rejects.toMatchObject({ code: 'CONFLICT' });
+
+    // Non-COMPONENT exact ID still returns VALIDATION_ERROR
+    await expect(
+      container.componentService.resolveComponent('SPEC-SHARED')
+    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+  });
 });

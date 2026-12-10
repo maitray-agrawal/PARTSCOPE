@@ -185,4 +185,93 @@ describe('Forge Resolver End-to-End Workflow & Security', () => {
     expect(storageFailure.ok).toBe(false);
     expect(storageFailure.error?.code).toBe('INTERNAL_ERROR');
   });
+
+  it('enforces read-only Rovo investigation, authenticated caller context, and structured errors across handlers', async () => {
+    const storage = new InMemoryStorageAdapter();
+    let jiraCallCount = 0;
+    const trackingJira: JiraClient = {
+      createIssue: async (input) => {
+        jiraCallCount += 1;
+        return {
+          id: String(jiraCallCount),
+          key: `${input.projectKey}-${jiraCallCount}`,
+          url: `https://example.atlassian.net/browse/${input.projectKey}-${jiraCallCount}`,
+        };
+      },
+    };
+
+    const container = createPartscopeContainer(storage, trackingJira);
+    const handlers = createPartscopeHandlers(container);
+
+    const reg = await handlers[RESOLVER_OPERATIONS.REGISTER_CHANGE]({
+      payload: {
+        changeReference: 'SCN-RESOLVER-2',
+        supplier: 'Apex Interconnects',
+        oldComponentId: 'P-204',
+        proposedComponentId: 'P-204B',
+        summary: 'Resolver boundary acceptance verification',
+        projectKey: 'PART',
+      },
+      context: { accountId: 'acct-owner-1' },
+    });
+    expect(reg.ok).toBe(true);
+    const changeId = reg.data!.change.id;
+
+    await handlers[RESOLVER_OPERATIONS.ANALYZE_CHANGE]({
+      payload: { changeId },
+    });
+
+    const proposeRes = await handlers[RESOLVER_OPERATIONS.PROPOSE_REMEDIATION]({
+      payload: { changeId, targetProjectKey: 'PART' },
+    });
+    expect(proposeRes.ok).toBe(true);
+    expect(jiraCallCount).toBe(0);
+
+    const proposalId = proposeRes.data!.proposal.id;
+    await handlers[RESOLVER_OPERATIONS.RECORD_REMEDIATION_DECISION]({
+      payload: { changeId, proposalId, decision: 'APPROVE' },
+      context: { accountId: 'acct-reviewer-hidden' },
+    });
+
+    const rovoRes = await handlers[RESOLVER_OPERATIONS.INVESTIGATE_WITH_ROVO]({
+      payload: { changeId },
+    });
+    expect(rovoRes.ok).toBe(true);
+    expect(jiraCallCount).toBe(0);
+    expect(rovoRes.data!.remediationSummary?.approvalRequired).toBe(false);
+    expect(JSON.stringify(rovoRes.data)).not.toContain('acct-reviewer-hidden');
+    expect(JSON.stringify(rovoRes.data)).not.toContain('approvedBy');
+
+    const missingCreateCtx = await handlers[RESOLVER_OPERATIONS.CREATE_REMEDIATION]({
+      payload: { changeId, proposalId },
+    });
+    expect(missingCreateCtx.ok).toBe(false);
+    expect(missingCreateCtx.error?.code).toBe('PERMISSION_DENIED');
+    expect(jiraCallCount).toBe(0);
+
+    const spoofedCreateCtx = await handlers[RESOLVER_OPERATIONS.CREATE_REMEDIATION]({
+      payload: {
+        changeId,
+        proposalId,
+        ...({ accountId: 'acct-reviewer-hidden' } as object),
+      },
+      context: { accountId: 'acct-reviewer-hidden' },
+    });
+    expect(spoofedCreateCtx.ok).toBe(false);
+    expect(spoofedCreateCtx.error?.code).toBe('VALIDATION_ERROR');
+    expect(jiraCallCount).toBe(0);
+
+    for (const op of [
+      RESOLVER_OPERATIONS.ANALYZE_CHANGE,
+      RESOLVER_OPERATIONS.GET_ASSESSMENT,
+      RESOLVER_OPERATIONS.GET_EVIDENCE,
+      RESOLVER_OPERATIONS.INVESTIGATE_WITH_ROVO,
+    ] as const) {
+      const invalid = await handlers[op]({
+        payload: { changeId: '' },
+      });
+      expect(invalid.ok).toBe(false);
+      expect(invalid.error?.code).toBe('VALIDATION_ERROR');
+    }
+  });
 });

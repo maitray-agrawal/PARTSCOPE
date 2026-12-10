@@ -25,21 +25,50 @@ export class ComponentService {
       throw new PartscopeError('VALIDATION_ERROR', 'Component identifier is required.');
     }
 
-    const upper = query.toUpperCase();
-    const match =
-      dataset.nodes.find((node) => node.id === query) ??
-      dataset.nodes.find(
-        (node) =>
-          node.id.toUpperCase() === upper || node.code.toUpperCase() === upper
-      );
+    const exactIdMatch = dataset.nodes.find((node) => node.id === query);
+    if (exactIdMatch) {
+      if (exactIdMatch.type !== 'COMPONENT') {
+        throw new PartscopeError(
+          'VALIDATION_ERROR',
+          `Node "${exactIdMatch.id}" (${exactIdMatch.code}) has type "${exactIdMatch.type}" and is not a COMPONENT.`,
+          {
+            nodeId: exactIdMatch.id,
+            nodeCode: exactIdMatch.code,
+            nodeType: exactIdMatch.type,
+          }
+        );
+      }
+      return exactIdMatch;
+    }
 
-    if (!match) {
+    const upper = query.toUpperCase();
+    const caseInsensitiveMatches = dataset.nodes.filter(
+      (node) =>
+        node.id.toUpperCase() === upper || node.code.toUpperCase() === upper
+    );
+
+    if (caseInsensitiveMatches.length === 0) {
       throw new PartscopeError(
         'NOT_FOUND',
         `Component "${query}" was not found in the active dependency dataset.`
       );
     }
 
+    if (caseInsensitiveMatches.length > 1) {
+      throw new PartscopeError(
+        'CONFLICT',
+        `Component reference "${query}" is ambiguous and matched ${caseInsensitiveMatches.length} nodes (${caseInsensitiveMatches
+          .map((node) => `${node.id}[${node.code}]`)
+          .join(', ')}). Use a canonical exact node ID.`,
+        {
+          query,
+          matchedNodeIds: caseInsensitiveMatches.map((node) => node.id),
+          matchedNodeCodes: caseInsensitiveMatches.map((node) => node.code),
+        }
+      );
+    }
+
+    const match = caseInsensitiveMatches[0];
     if (match.type !== 'COMPONENT') {
       throw new PartscopeError(
         'VALIDATION_ERROR',

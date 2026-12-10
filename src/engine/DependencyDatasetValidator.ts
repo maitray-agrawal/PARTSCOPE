@@ -299,6 +299,83 @@ export class DependencyDatasetValidator {
   }
 }
 
+export interface FixtureAcceptanceReport {
+  valid: boolean;
+  datasetId: string | null;
+  version: string | null;
+  validation: DatasetValidationResult;
+  nodeTypeCounts: Record<string, number>;
+  classificationCounts: Record<string, number>;
+  evidenceStatusCounts: Record<string, number>;
+  cycleWarnings: string[];
+  unresolvedEvidenceWarnings: string[];
+}
+
+/**
+ * Non-mutating acceptance helper for validating externally supplied DependencyDataset
+ * fixtures (such as feature/data deliveries) against canonical PARTSCOPE rules.
+ */
+export function validateExternalFixtureDataset(
+  dataset: unknown
+): FixtureAcceptanceReport {
+  const validator = new DependencyDatasetValidator();
+  const validation = validator.validate(dataset);
+
+  const nodeTypeCounts: Record<string, number> = {};
+  const classificationCounts: Record<string, number> = {};
+  const evidenceStatusCounts: Record<string, number> = {};
+
+  let datasetId: string | null = null;
+  let version: string | null = null;
+
+  if (isPlainObject(dataset)) {
+    datasetId = typeof dataset.datasetId === 'string' ? dataset.datasetId : null;
+    version = typeof dataset.version === 'string' ? dataset.version : null;
+
+    if (Array.isArray(dataset.nodes)) {
+      for (const node of dataset.nodes) {
+        if (isPlainObject(node) && typeof node.type === 'string') {
+          nodeTypeCounts[node.type] = (nodeTypeCounts[node.type] ?? 0) + 1;
+        }
+      }
+    }
+
+    if (Array.isArray(dataset.dependencies)) {
+      for (const dep of dataset.dependencies) {
+        if (isPlainObject(dep) && typeof dep.classification === 'string') {
+          classificationCounts[dep.classification] =
+            (classificationCounts[dep.classification] ?? 0) + 1;
+        }
+      }
+    }
+
+    if (Array.isArray(dataset.evidence)) {
+      for (const ev of dataset.evidence) {
+        if (isPlainObject(ev) && typeof ev.status === 'string') {
+          evidenceStatusCounts[ev.status] =
+            (evidenceStatusCounts[ev.status] ?? 0) + 1;
+        }
+      }
+    }
+  }
+
+  return {
+    valid: validation.valid,
+    datasetId,
+    version,
+    validation,
+    nodeTypeCounts,
+    classificationCounts,
+    evidenceStatusCounts,
+    cycleWarnings: validation.warnings.filter((w) =>
+      w.toLowerCase().includes('cycle')
+    ),
+    unresolvedEvidenceWarnings: validation.warnings.filter((w) =>
+      w.toLowerCase().includes('unresolved evidenceid')
+    ),
+  };
+}
+
 /**
  * Iterative DFS cycle detector to avoid recursion stack exhaustion on deep graphs.
  */
