@@ -18,12 +18,27 @@ export class ChangeService {
     input: RegisterChangeRequest,
     callerAccountId?: string
   ): Promise<EngineeringChange> {
-    const changeReference = input.changeReference?.trim();
-    const supplier = input.supplier?.trim();
-    const oldComponentId = input.oldComponentId?.trim();
-    const proposedComponentId = input.proposedComponentId?.trim();
-    const summary = input.summary?.trim();
-    const projectKey = input.projectKey?.trim().toUpperCase();
+    if (!input || typeof input !== 'object') {
+      throw new PartscopeError(
+        'VALIDATION_ERROR',
+        'Request payload must be a JSON object.'
+      );
+    }
+
+    const changeReference =
+      typeof input.changeReference === 'string' ? input.changeReference.trim() : '';
+    const supplier = typeof input.supplier === 'string' ? input.supplier.trim() : '';
+    const oldComponentId =
+      typeof input.oldComponentId === 'string' ? input.oldComponentId.trim() : '';
+    const proposedComponentId =
+      typeof input.proposedComponentId === 'string'
+        ? input.proposedComponentId.trim()
+        : '';
+    const summary = typeof input.summary === 'string' ? input.summary.trim() : '';
+    const projectKey =
+      typeof input.projectKey === 'string'
+        ? input.projectKey.trim().toUpperCase()
+        : undefined;
 
     if (!changeReference || !supplier || !oldComponentId || !proposedComponentId || !summary) {
       throw new PartscopeError(

@@ -178,6 +178,18 @@ export class RemediationService {
     const change = await this.changeService.getChange(changeId);
     const assessment = await this.assessmentService.getAssessment(change.id);
 
+    const existingProposal = await this.remediationRepo.findLatestByChangeId(change.id);
+    if (
+      existingProposal &&
+      (existingProposal.status === 'CREATED' ||
+        existingProposal.status === 'PARTIALLY_CREATED')
+    ) {
+      throw new PartscopeError(
+        'CONFLICT',
+        `Remediation proposal "${existingProposal.id}" already has created Jira issues and cannot be overwritten.`
+      );
+    }
+
     const proposalId = `PROP-${change.id}`;
     const now = new Date().toISOString();
     const tasks = buildCandidateTasks(
@@ -339,7 +351,26 @@ export class RemediationService {
     input: CreateRemediationRequest,
     callerAccountId: string
   ): Promise<CreateRemediationResponse> {
-    if (!callerAccountId?.trim()) {
+    if (!input || typeof input !== 'object') {
+      throw new PartscopeError(
+        'VALIDATION_ERROR',
+        'Remediation creation payload must be an object.'
+      );
+    }
+
+    const rawRecord = input as unknown as Record<string, unknown>;
+    const forbiddenFields = ['approvedBy', 'tasks', 'targetProjectKey', 'status', 'jiraIssueKey'];
+    const tamperedFields = forbiddenFields.filter((f) => f in rawRecord);
+    if (tamperedFields.length > 0) {
+      throw new PartscopeError(
+        'VALIDATION_ERROR',
+        `Request contains server-managed field(s) that cannot be supplied by client: ${tamperedFields.join(', ')}.`,
+        { tamperedFields }
+      );
+    }
+
+    const trimmedAccountId = callerAccountId?.trim();
+    if (!trimmedAccountId) {
       throw new PartscopeError(
         'PERMISSION_DENIED',
         'Authenticated user context is required to create Jira remediation issues.'
@@ -362,19 +393,11 @@ export class RemediationService {
       );
     }
 
-    if (input.idempotencyKey?.trim()) {
-      const priorKeys = await this.remediationRepo.getIdempotencyRecord(
-        proposal.id,
-        input.idempotencyKey.trim()
+    if (proposal.approvedBy !== trimmedAccountId) {
+      throw new PartscopeError(
+        'PERMISSION_DENIED',
+        'Caller is not authorized to execute Jira creation for another reviewer’s approval.'
       );
-      if (priorKeys) {
-        return {
-          proposal,
-          createdIssueKeys: [],
-          alreadyCreatedIssueKeys: priorKeys,
-          failedTasks: [],
-        };
-      }
     }
 
     const taskMap = new Map(proposal.tasks.map((t) => [t.id, t]));
@@ -389,6 +412,28 @@ export class RemediationService {
                 t.approvalState === 'FAILED'
             )
             .map((t) => t.id);
+
+    if (input.idempotencyKey?.trim()) {
+      const priorRecord = await this.remediationRepo.getIdempotencyRecord(
+        proposal.id,
+        input.idempotencyKey.trim()
+      );
+      if (priorRecord) {
+        const expectedFingerprint = [...requestedIds].sort().join(',');
+        if (priorRecord.fingerprint !== expectedFingerprint) {
+          throw new PartscopeError(
+            'CONFLICT',
+            'Idempotency key was already used with a different set of remediation tasks.'
+          );
+        }
+        return {
+          proposal,
+          createdIssueKeys: [],
+          alreadyCreatedIssueKeys: priorRecord.issueKeys,
+          failedTasks: [],
+        };
+      }
+    }
 
     if (requestedIds.length === 0) {
       throw new PartscopeError(
@@ -502,7 +547,10 @@ export class RemediationService {
       await this.remediationRepo.saveIdempotencyRecord(
         proposal.id,
         input.idempotencyKey.trim(),
-        [...alreadyCreatedIssueKeys, ...createdIssueKeys]
+        {
+          fingerprint: [...requestedIds].sort().join(','),
+          issueKeys: [...alreadyCreatedIssueKeys, ...createdIssueKeys],
+        }
       );
     }
 

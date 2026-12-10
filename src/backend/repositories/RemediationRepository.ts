@@ -5,6 +5,11 @@ const PROPOSAL_PREFIX = 'remediation:';
 const PROPOSAL_BY_CHANGE_PREFIX = 'remediation-by-change:';
 const IDEMPOTENCY_PREFIX = 'remediation-idempotency:';
 
+export interface IdempotencyRecord {
+  fingerprint: string;
+  issueKeys: string[];
+}
+
 export class RemediationRepository {
   constructor(private readonly storage: StorageAdapter) {}
 
@@ -30,8 +35,8 @@ export class RemediationRepository {
   public async getIdempotencyRecord(
     proposalId: string,
     idempotencyKey: string
-  ): Promise<string[] | undefined> {
-    return this.storage.get<string[]>(
+  ): Promise<IdempotencyRecord | undefined> {
+    return this.storage.get<IdempotencyRecord>(
       `${IDEMPOTENCY_PREFIX}${proposalId}:${idempotencyKey}`
     );
   }
@@ -39,11 +44,11 @@ export class RemediationRepository {
   public async saveIdempotencyRecord(
     proposalId: string,
     idempotencyKey: string,
-    issueKeys: string[]
+    record: IdempotencyRecord
   ): Promise<void> {
     await this.storage.set(
       `${IDEMPOTENCY_PREFIX}${proposalId}:${idempotencyKey}`,
-      issueKeys
+      record
     );
   }
 }

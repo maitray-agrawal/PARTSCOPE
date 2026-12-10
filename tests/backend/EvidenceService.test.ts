@@ -56,4 +56,16 @@ describe('EvidenceService', () => {
     expect(result.evidence[0].status).toBe('MISSING');
     expect(result.gapSummary.missing).toBe(1);
   });
+
+  it('handles empty findings and empty evidence catalog gracefully', () => {
+    const result = evidenceService.evaluate([], []);
+    expect(result.findings).toEqual([]);
+    expect(result.evidence).toEqual([]);
+    expect(result.gapSummary).toEqual({
+      current: 0,
+      outdated: 0,
+      missing: 0,
+      conflicting: 0,
+    });
+  });
 });

@@ -245,4 +245,84 @@ describe('RemediationService', () => {
     expect(recovered.proposal.status).toBe('CREATED');
     expect(jira.calls.length).toBe(previousCallCount + 1);
   });
+
+  it('rejects modified payloads, unauthorized callers, idempotency mismatches, and overwriting created proposals', async () => {
+    const jira = new StubJiraClient();
+    const { container, change } = await setupAnalyzedChange(jira);
+    const proposal = await container.remediationService.proposeRemediation({
+      changeId: change.id,
+      targetProjectKey: 'ENG',
+    });
+
+    await container.remediationService.recordDecision(
+      { changeId: change.id, proposalId: proposal.id, decision: 'APPROVE' },
+      'reviewer-1'
+    );
+
+    // Reject client-injected server-managed fields
+    await expect(
+      container.remediationService.createRemediation(
+        {
+          changeId: change.id,
+          proposalId: proposal.id,
+          ...({ approvedBy: 'attacker', targetProjectKey: 'HACK' } as object),
+        },
+        'reviewer-1'
+      )
+    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+
+    // Reject execution by a different/unauthorized user
+    await expect(
+      container.remediationService.createRemediation(
+        { changeId: change.id, proposalId: proposal.id },
+        'other-user-2'
+      )
+    ).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+
+    // Reject execution with empty accountId
+    await expect(
+      container.remediationService.createRemediation(
+        { changeId: change.id, proposalId: proposal.id },
+        ''
+      )
+    ).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+
+    // Create first task only with idempotencyKey 'k1'
+    const firstTaskId = proposal.tasks[0].id;
+    const secondTaskId = proposal.tasks[1].id;
+    await container.remediationService.createRemediation(
+      {
+        changeId: change.id,
+        proposalId: proposal.id,
+        taskIds: [firstTaskId],
+        idempotencyKey: 'k1',
+      },
+      'reviewer-1'
+    );
+
+    // Reusing same idempotencyKey with different taskIds must be rejected
+    await expect(
+      container.remediationService.createRemediation(
+        {
+          changeId: change.id,
+          proposalId: proposal.id,
+          taskIds: [secondTaskId],
+          idempotencyKey: 'k1',
+        },
+        'reviewer-1'
+      )
+    ).rejects.toMatchObject({ code: 'CONFLICT' });
+
+    // Complete remaining tasks and verify proposeRemediation cannot overwrite a CREATED proposal
+    await container.remediationService.createRemediation(
+      { changeId: change.id, proposalId: proposal.id },
+      'reviewer-1'
+    );
+    await expect(
+      container.remediationService.proposeRemediation({
+        changeId: change.id,
+        targetProjectKey: 'ENG',
+      })
+    ).rejects.toMatchObject({ code: 'CONFLICT' });
+  });
 });

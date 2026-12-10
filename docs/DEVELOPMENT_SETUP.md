@@ -29,10 +29,11 @@ npm run build
 
 ## 3. Forge CLI Authentication, Registration & Deployment (Maitray Only)
 
-1. Install the Forge CLI if not already installed:
+1. Verify Node / Forge CLI compatibility:
+   - `@forge/cli@16.1.0` requires Node.js `^22.23.4 || ^24.22.1 || >=26.12.1`.
+   - If running on Node.js `v24.15.0`, either upgrade Node.js to `>=24.22.1` (recommended) or invoke `@forge/cli@14.2.0` (`npx --yes @forge/cli@14.2.0 ...`, or close background Node processes and run `npm install -g @forge/cli@14.2.0`).
 
 ```powershell
-npm install -g @forge/cli
 forge --version
 ```
 

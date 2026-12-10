@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { InMemoryStorageAdapter } from '../../src/backend/repositories/InMemoryStorageAdapter.js';
 import { createPartscopeContainer } from '../../src/backend/resolvers/partscopeResolver.js';
 import type { JiraClient } from '../../src/backend/services/JiraIntegrationService.js';
-import { createRovoActionHandler } from '../../src/rovo/rovoActions.js';
+import {
+  createRovoActionHandler,
+  createRovoActionHandlers,
+} from '../../src/rovo/rovoActions.js';
 import { ROVO_GUARDRAILS } from '../../src/shared/constants.js';
 import type { RovoContextInvestigation } from '../../src/shared/api.js';
 
@@ -50,5 +53,14 @@ describe('Rovo Read-Only Integration', () => {
     expect(evidenceRes.data?.evidence).toHaveLength(1);
     expect(evidenceRes.data?.evidence[0].id).toBe('EV-CONFLICT-401');
     expect(evidenceRes.data?.evidence[0].status).toBe('CONFLICTING');
+
+    const dedicated = createRovoActionHandlers(container.rovoService);
+    const remRes = (await dedicated.getRemediation({
+      inputs: { changeId: change.id },
+    })) as { ok: boolean; data?: { changeId: string; proposal: unknown; guardrails: string[] } };
+    expect(remRes.ok).toBe(true);
+    expect(remRes.data?.changeId).toBe(change.id);
+    expect(remRes.data?.proposal).toBeNull();
+    expect(remRes.data?.guardrails).toEqual([...ROVO_GUARDRAILS]);
   });
 });

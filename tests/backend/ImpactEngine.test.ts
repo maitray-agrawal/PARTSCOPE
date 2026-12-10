@@ -189,4 +189,24 @@ describe('ImpactEngine', () => {
       true
     );
   });
+
+  it('throws when start node is missing and handles empty dependency graphs', () => {
+    const emptyGraph: DependencyDataset = {
+      datasetId: 'empty-graph',
+      version: '1.0.0',
+      nodes: [{ id: 'ONLY', code: 'P-ONLY', name: 'Only Node', type: 'COMPONENT' }],
+      dependencies: [],
+      evidence: [],
+    };
+
+    expect(() => engine.traverse(emptyGraph, 'DOES-NOT-EXIST')).toThrow(
+      /not found/i
+    );
+
+    const emptyResult = engine.traverse(emptyGraph, 'P-ONLY');
+    expect(emptyResult.findings).toEqual([]);
+    expect(emptyResult.warnings.some((w) => w.includes('No downstream dependencies'))).toBe(
+      true
+    );
+  });
 });

@@ -38,7 +38,7 @@ modules:
   action:
     - key: get-assessment-context
       name: Get PARTSCOPE Assessment Context
-      function: rovo-action-handler
+      function: rovo-get-assessment
       actionVerb: GET
       description: Retrieves deterministic impact findings, classification counts, and warnings for a registered engineering change.
       inputs:
@@ -50,7 +50,7 @@ modules:
 
     - key: get-evidence-details
       name: Get PARTSCOPE Evidence Details
-      function: rovo-action-handler
+      function: rovo-get-evidence
       actionVerb: GET
       description: Retrieves source evidence records, revisions, and gap statuses (CURRENT, OUTDATED, MISSING, CONFLICTING) for a change.
       inputs:
@@ -67,7 +67,7 @@ modules:
 
     - key: get-remediation-summary
       name: Get PARTSCOPE Remediation Summary
-      function: rovo-action-handler
+      function: rovo-get-remediation
       actionVerb: GET
       description: Retrieves proposed remediation tasks, server-side approval state, and linked Jira issue keys in read-only mode.
       inputs:
@@ -80,8 +80,12 @@ modules:
   function:
     - key: partscope-resolver
       handler: index.handler
-    - key: rovo-action-handler
-      handler: index.rovoHandler
+    - key: rovo-get-assessment
+      handler: index.rovoGetAssessment
+    - key: rovo-get-evidence
+      handler: index.rovoGetEvidence
+    - key: rovo-get-remediation
+      handler: index.rovoGetRemediation
 
 resources:
   - key: main

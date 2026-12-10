@@ -99,4 +99,44 @@ describe('Forge Resolver End-to-End Workflow', () => {
       proposed.data!.proposal.tasks.length
     );
   });
+
+  it('returns structured error envelopes for invalid payloads, missing IDs, and storage failures', async () => {
+    const storage = new InMemoryStorageAdapter();
+    const container = createPartscopeContainer(storage, mockJira);
+    const handlers = createPartscopeHandlers(container);
+
+    const invalidReg = await handlers[RESOLVER_OPERATIONS.REGISTER_CHANGE]({
+      payload: null as unknown as Parameters<
+        (typeof handlers)[typeof RESOLVER_OPERATIONS.REGISTER_CHANGE]
+      >[0]['payload'],
+    });
+    expect(invalidReg.ok).toBe(false);
+    expect(invalidReg.error?.code).toBe('VALIDATION_ERROR');
+
+    const missingId = await handlers[RESOLVER_OPERATIONS.GET_CHANGE]({
+      payload: { changeId: '   ' },
+    });
+    expect(missingId.ok).toBe(false);
+    expect(missingId.error?.code).toBe('VALIDATION_ERROR');
+
+    const failingStorage = {
+      get: async () => {
+        throw new Error('KVS timeout');
+      },
+      set: async () => {
+        throw new Error('KVS timeout');
+      },
+      delete: async () => {
+        throw new Error('KVS timeout');
+      },
+      queryPrefix: async () => {
+        throw new Error('KVS timeout');
+      },
+    };
+    const failingContainer = createPartscopeContainer(failingStorage, mockJira);
+    const failingHandlers = createPartscopeHandlers(failingContainer);
+    const storageFailure = await failingHandlers[RESOLVER_OPERATIONS.LIST_CHANGES]();
+    expect(storageFailure.ok).toBe(false);
+    expect(storageFailure.error?.code).toBe('INTERNAL_ERROR');
+  });
 });
