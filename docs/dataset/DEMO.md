@@ -1,6 +1,6 @@
 # P-204 demonstration guide
 
-All records are synthetic. The currently checked-in frontend is a health-check shell; the complete interactive walkthrough requires the product UI and deployed site to be integrated and verified. The steps below describe the intended workflow, not a claim of live verification.
+All records are synthetic. The frontend provides a resolver-backed assessment workspace; its complete hosted workflow and deployed site still require verification. Outside Jira the form renders, but requests report that the Forge bridge is unavailable. The steps below describe the intended workflow, not a claim of live verification.
 
 1. Introduce the discontinuation of P-204 and the proposed P-204B replacement. A proposal is not approval or proof of interchangeability.
 2. Register the change and analyze it. On an empty store the Forge entry point selects the synthetic fallback; check dataset diagnostics first because a previously stored dataset takes precedence.

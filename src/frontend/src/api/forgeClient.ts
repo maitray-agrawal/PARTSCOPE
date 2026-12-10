@@ -1,4 +1,3 @@
-import { invoke } from '@forge/bridge';
 import type {
   AnalyzeChangeRequest,
   AnalyzeChangeResponse,
@@ -39,6 +38,7 @@ async function callResolver<TReq extends object, TRes>(
   operation: string,
   payload: TReq
 ): Promise<ApiResponse<TRes>> {
+  const { invoke } = await import('@forge/bridge');
   const response = await invoke<Record<string, unknown>, ApiResponse<TRes>>(
     operation,
     payload as Record<string, unknown>
