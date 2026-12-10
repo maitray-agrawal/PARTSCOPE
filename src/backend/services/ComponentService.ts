@@ -16,6 +16,41 @@ export class ComponentService {
     return this.graphRepo.getActiveDatasetDiagnostics();
   }
 
+  public resolveComponentFromDataset(
+    dataset: DependencyDataset,
+    componentIdOrCode: string
+  ): ImpactNode {
+    const query = typeof componentIdOrCode === 'string' ? componentIdOrCode.trim() : '';
+    if (!query) {
+      throw new PartscopeError('VALIDATION_ERROR', 'Component identifier is required.');
+    }
+
+    const upper = query.toUpperCase();
+    const match =
+      dataset.nodes.find((node) => node.id === query) ??
+      dataset.nodes.find(
+        (node) =>
+          node.id.toUpperCase() === upper || node.code.toUpperCase() === upper
+      );
+
+    if (!match) {
+      throw new PartscopeError(
+        'NOT_FOUND',
+        `Component "${query}" was not found in the active dependency dataset.`
+      );
+    }
+
+    if (match.type !== 'COMPONENT') {
+      throw new PartscopeError(
+        'VALIDATION_ERROR',
+        `Node "${match.id}" (${match.code}) has type "${match.type}" and is not a COMPONENT.`,
+        { nodeId: match.id, nodeCode: match.code, nodeType: match.type }
+      );
+    }
+
+    return match;
+  }
+
   public async resolveComponent(componentIdOrCode: string): Promise<ImpactNode> {
     const query = typeof componentIdOrCode === 'string' ? componentIdOrCode.trim() : '';
     if (!query) {
@@ -23,18 +58,35 @@ export class ComponentService {
     }
 
     const dataset = await this.graphRepo.getActiveDataset();
-    const upper = query.toUpperCase();
-    const match = dataset.nodes.find(
-      (node) => node.id === query || node.code.toUpperCase() === upper
+    return this.resolveComponentFromDataset(dataset, query);
+  }
+
+  public async resolveChangeComponents(
+    oldComponentIdOrCode: string,
+    proposedComponentIdOrCode: string
+  ): Promise<{
+    dataset: DependencyDataset;
+    oldComponent: ImpactNode;
+    proposedComponent: ImpactNode;
+  }> {
+    const dataset = await this.graphRepo.getActiveDataset();
+    const oldComponent = this.resolveComponentFromDataset(
+      dataset,
+      oldComponentIdOrCode
+    );
+    const proposedComponent = this.resolveComponentFromDataset(
+      dataset,
+      proposedComponentIdOrCode
     );
 
-    if (!match) {
+    if (oldComponent.id === proposedComponent.id) {
       throw new PartscopeError(
-        'NOT_FOUND',
-        `Component "${query}" was not found in the dependency dataset.`
+        'VALIDATION_ERROR',
+        `oldComponentId ("${oldComponentIdOrCode}") and proposedComponentId ("${proposedComponentIdOrCode}") resolve to the same canonical component "${oldComponent.id}".`,
+        { canonicalComponentId: oldComponent.id }
       );
     }
 
-    return match;
+    return { dataset, oldComponent, proposedComponent };
   }
 }

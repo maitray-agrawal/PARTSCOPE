@@ -170,7 +170,7 @@ describe('Rovo Read-Only Integration & Privacy', () => {
       changeReference: 'SCN-2026-0420',
       supplier: 'Apex Interconnects',
       oldComponentId: 'P-204',
-      proposedComponentId: 'P-204C',
+      proposedComponentId: 'P-999',
       summary: 'Rejected test case',
       projectKey: 'ENG',
     });
@@ -197,10 +197,108 @@ describe('Rovo Read-Only Integration & Privacy', () => {
     expect(serializedRej).not.toContain('rejectedBy');
     expect(serializedRej).not.toContain('Internal confidential reason');
     expect(rejRovo.data?.remediationSummary?.status).toBe('REJECTED');
-    expect(rejRovo.data?.remediationSummary?.approvalRequired).toBe(true);
+    expect(rejRovo.data?.remediationSummary?.approvalRequired).toBe(false);
     expect(Buffer.byteLength(serializedAsm, 'utf8')).toBeLessThan(
       ROVO_MAX_PAYLOAD_BYTES
     );
+  });
+
+  it('maps approvalRequired accurately across all 7 proposal statuses while preserving task approvalState', async () => {
+    const { storage, container, change } = await seedAnalyzedChange();
+    const handlers = createRovoActionHandlers(container.rovoService);
+    const proposal = await container.remediationService.proposeRemediation({
+      changeId: change.id,
+      targetProjectKey: 'ENG',
+    });
+
+    const cases: Array<{
+      status:
+        | 'DRAFT'
+        | 'PENDING_APPROVAL'
+        | 'APPROVED'
+        | 'REJECTED'
+        | 'PARTIALLY_CREATED'
+        | 'CREATED'
+        | 'FAILED';
+      approvedBy: string | null;
+      expectedApprovalRequired: boolean;
+      taskApprovalState: 'PROPOSED' | 'APPROVED' | 'REJECTED' | 'CREATED' | 'FAILED';
+    }> = [
+      {
+        status: 'DRAFT',
+        approvedBy: null,
+        expectedApprovalRequired: true,
+        taskApprovalState: 'PROPOSED',
+      },
+      {
+        status: 'PENDING_APPROVAL',
+        approvedBy: null,
+        expectedApprovalRequired: true,
+        taskApprovalState: 'PROPOSED',
+      },
+      {
+        status: 'APPROVED',
+        approvedBy: 'acct-reviewer',
+        expectedApprovalRequired: false,
+        taskApprovalState: 'APPROVED',
+      },
+      {
+        status: 'REJECTED',
+        approvedBy: null,
+        expectedApprovalRequired: false,
+        taskApprovalState: 'REJECTED',
+      },
+      {
+        status: 'PARTIALLY_CREATED',
+        approvedBy: 'acct-reviewer',
+        expectedApprovalRequired: false,
+        taskApprovalState: 'CREATED',
+      },
+      {
+        status: 'CREATED',
+        approvedBy: 'acct-reviewer',
+        expectedApprovalRequired: false,
+        taskApprovalState: 'CREATED',
+      },
+      {
+        status: 'FAILED',
+        approvedBy: 'acct-reviewer',
+        expectedApprovalRequired: false,
+        taskApprovalState: 'FAILED',
+      },
+      {
+        status: 'FAILED',
+        approvedBy: null,
+        expectedApprovalRequired: true,
+        taskApprovalState: 'FAILED',
+      },
+    ];
+
+    for (const c of cases) {
+      const updated = {
+        ...proposal,
+        status: c.status,
+        approvedBy: c.approvedBy,
+        tasks: proposal.tasks.map((t, idx) => ({
+          ...t,
+          approvalState: idx === 0 ? c.taskApprovalState : ('PROPOSED' as const),
+        })),
+      };
+      await storage.set(`remediation:${proposal.id}`, updated);
+
+      const rem = (await handlers.getRemediation({
+        changeId: change.id,
+      })) as ApiResponse<RovoRemediationActionResponse>;
+      expect(rem.ok).toBe(true);
+      expect(rem.data?.remediationSummary?.status).toBe(c.status);
+      expect(rem.data?.remediationSummary?.approvalRequired).toBe(
+        c.expectedApprovalRequired
+      );
+      expect(rem.data?.remediationSummary?.tasks[0].approvalState).toBe(
+        c.taskApprovalState
+      );
+      expect(JSON.stringify(rem)).not.toContain('acct-reviewer');
+    }
   });
 
   it('retrieves evidence details, handles unknown evidenceId explicitly, and reports read-only remediation status', async () => {

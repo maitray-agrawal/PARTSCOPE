@@ -53,6 +53,17 @@ Rovo responses intentionally strip reviewer account identifiers and internal-onl
 - `approvedBy`, `approvedAt`, `rejectedBy`, `rejectedAt`, `rejectionReason`, and raw internal `RemediationProposal` objects (`assessmentId`, `description`, `targetProjectKey`, `lastError`) are **excluded** from all Rovo responses.
 - `RovoRemediationActionResponse` returns `{ changeId, remediationSummary, guardrails }` — never the internal `RemediationProposal` entity.
 
+### `approvalRequired` Proposal-State Table
+- `DRAFT`: `true` (awaiting human submission/approval)
+- `PENDING_APPROVAL`: `true` (awaiting reviewer approval)
+- `APPROVED`: `false` (server-side human approval recorded)
+- `REJECTED`: `false` (terminal rejection; no pending approval awaited and creation blocked)
+- `PARTIALLY_CREATED`: `false` (server approval recorded; partial Jira creation in progress)
+- `CREATED`: `false` (all approved tasks created)
+- `FAILED`: `false` when prior server approval remains valid for retry (`approvedBy` persisted); `true` otherwise
+
+Each task preserves its individual `approvalState` (`PROPOSED`, `APPROVED`, `REJECTED`, `CREATED`, `FAILED`) independently of the overall proposal `status`.
+
 ---
 
 ## 4. `RovoContextInvestigation` Structure

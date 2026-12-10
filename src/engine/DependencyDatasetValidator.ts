@@ -299,36 +299,53 @@ export class DependencyDatasetValidator {
   }
 }
 
+/**
+ * Iterative DFS cycle detector to avoid recursion stack exhaustion on deep graphs.
+ */
 function detectGraphCycles(adjacency: ReadonlyMap<string, string[]>): string[] {
   const state = new Map<string, 'VISITING' | 'VISITED'>();
-  const stack: string[] = [];
   const cycles = new Set<string>();
-
   const sortedRoots = [...adjacency.keys()].sort();
 
-  const dfs = (node: string) => {
-    state.set(node, 'VISITING');
-    stack.push(node);
+  for (const root of sortedRoots) {
+    if (state.has(root)) continue;
 
-    const neighbors = [...(adjacency.get(node) ?? [])].sort();
-    for (const next of neighbors) {
+    const stack: Array<{ node: string; neighbors: string[]; index: number }> = [
+      {
+        node: root,
+        neighbors: [...(adjacency.get(root) ?? [])].sort(),
+        index: 0,
+      },
+    ];
+    state.set(root, 'VISITING');
+
+    while (stack.length > 0) {
+      const top = stack[stack.length - 1];
+      if (top.index >= top.neighbors.length) {
+        state.set(top.node, 'VISITED');
+        stack.pop();
+        continue;
+      }
+
+      const next = top.neighbors[top.index];
+      top.index += 1;
+
       const nextState = state.get(next);
       if (nextState === 'VISITING') {
-        const startIdx = stack.indexOf(next);
-        const trace = [...stack.slice(startIdx), next].join(' -> ');
+        const startIdx = stack.findIndex((frame) => frame.node === next);
+        const trace = [
+          ...stack.slice(startIdx).map((frame) => frame.node),
+          next,
+        ].join(' -> ');
         cycles.add(trace);
       } else if (!nextState) {
-        dfs(next);
+        state.set(next, 'VISITING');
+        stack.push({
+          node: next,
+          neighbors: [...(adjacency.get(next) ?? [])].sort(),
+          index: 0,
+        });
       }
-    }
-
-    stack.pop();
-    state.set(node, 'VISITED');
-  };
-
-  for (const root of sortedRoots) {
-    if (!state.get(root)) {
-      dfs(root);
     }
   }
 

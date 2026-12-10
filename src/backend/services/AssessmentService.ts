@@ -70,10 +70,11 @@ export class AssessmentService {
     assessment: Assessment;
   }> {
     const change = await this.changeService.getChange(changeId);
-    const dataset = await this.componentService.getDataset();
-    const rootComponent = await this.componentService.resolveComponent(
-      change.oldComponentId
-    );
+    const { dataset, oldComponent: rootComponent } =
+      await this.componentService.resolveChangeComponents(
+        change.oldComponentId,
+        change.proposedComponentId
+      );
 
     const traversal = this.impactEngine.traverse(dataset, rootComponent.id);
     const evaluated = this.evidenceService.evaluate(

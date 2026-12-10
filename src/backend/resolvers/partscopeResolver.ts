@@ -42,8 +42,8 @@ export function createPartscopeContainer(
   const assessmentRepo = new AssessmentRepository(storage);
   const remediationRepo = new RemediationRepository(storage);
 
-  const changeService = new ChangeService(changeRepo);
   const componentService = new ComponentService(graphRepo);
+  const changeService = new ChangeService(changeRepo, componentService);
   const assessmentService = new AssessmentService(
     changeService,
     componentService,

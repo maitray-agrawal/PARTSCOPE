@@ -2,6 +2,7 @@ import type { RegisterChangeRequest } from '../../shared/api';
 import type { EngineeringChange, EngineeringChangeStatus } from '../../shared/types';
 import { PartscopeError } from '../errors';
 import { ChangeRepository } from '../repositories/ChangeRepository';
+import { ComponentService } from './ComponentService';
 
 const MAX_SHORT_FIELD = 128;
 const MAX_SUMMARY_LENGTH = 2000;
@@ -16,7 +17,10 @@ function sanitizeIdPart(value: string): string {
 }
 
 export class ChangeService {
-  constructor(private readonly changeRepo: ChangeRepository) {}
+  constructor(
+    private readonly changeRepo: ChangeRepository,
+    private readonly componentService: ComponentService
+  ) {}
 
   public async registerChange(
     input: RegisterChangeRequest,
@@ -99,6 +103,11 @@ export class ChangeService {
         'oldComponentId and proposedComponentId must refer to different components.'
       );
     }
+
+    await this.componentService.resolveChangeComponents(
+      oldComponentId,
+      proposedComponentId
+    );
 
     const baseId = `EC-${sanitizeIdPart(oldComponentId)}-${sanitizeIdPart(proposedComponentId)}`;
     const existing = await this.changeRepo.findById(baseId);

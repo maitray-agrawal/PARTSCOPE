@@ -272,4 +272,34 @@ describe('DependencyDatasetValidator & Graph Integrity', () => {
       nodes: [],
     });
   });
+
+  it('handles deep 5,000-node chains with iterative cycle detection without stack overflow', () => {
+    const count = 5000;
+    const nodes = Array.from({ length: count }, (_, i) => ({
+      id: `N-${i}`,
+      code: `C-${i}`,
+      name: `Node ${i}`,
+      type: 'COMPONENT' as const,
+    }));
+    const dependencies = Array.from({ length: count - 1 }, (_, i) => ({
+      id: `D-${i}`,
+      sourceId: `N-${i}`,
+      targetId: `N-${i + 1}`,
+      relationType: 'USED_IN' as const,
+      classification: 'CONFIRMED' as const,
+      evidenceIds: ['E1'],
+    }));
+    const deepDataset: DependencyDataset = {
+      datasetId: 'ds-deep-5000',
+      version: '1.0.0',
+      nodes,
+      dependencies,
+      evidence: makeMinimalValidDataset().evidence,
+    };
+
+    const res = validator.validate(deepDataset);
+    expect(res.valid).toBe(true);
+    expect(res.nodeCount).toBe(count);
+    expect(res.dependencyCount).toBe(count - 1);
+  });
 });

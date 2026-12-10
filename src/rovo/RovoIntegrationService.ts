@@ -64,6 +64,28 @@ function toRovoFindingView(
 }
 
 /**
+ * Explicit proposal state mapping for Rovo's approvalRequired indicator:
+ * - DRAFT / PENDING_APPROVAL: awaiting human approval -> true
+ * - APPROVED / PARTIALLY_CREATED / CREATED: server approval already recorded -> false
+ * - REJECTED: terminal rejection, no pending approval awaited -> false
+ * - FAILED: false when prior server approval remains valid for retry; true otherwise
+ */
+function resolveApprovalRequired(proposal: RemediationProposal): boolean {
+  switch (proposal.status) {
+    case 'DRAFT':
+    case 'PENDING_APPROVAL':
+      return true;
+    case 'APPROVED':
+    case 'REJECTED':
+    case 'PARTIALLY_CREATED':
+    case 'CREATED':
+      return false;
+    case 'FAILED':
+      return !proposal.approvedBy;
+  }
+}
+
+/**
  * Produces a privacy-minimized, read-only Rovo remediation summary.
  * Excludes reviewer account identifiers (approvedBy, rejectedBy) and
  * raw internal RemediationProposal metadata.
@@ -80,8 +102,7 @@ function toRovoRemediationSummary(
   return {
     proposalId: proposal.id,
     status: proposal.status,
-    approvalRequired:
-      proposal.status !== 'APPROVED' && proposal.status !== 'CREATED',
+    approvalRequired: resolveApprovalRequired(proposal),
     taskCount: proposal.tasks.length,
     createdJiraIssueKeys,
     tasks: proposal.tasks.map((t) => ({

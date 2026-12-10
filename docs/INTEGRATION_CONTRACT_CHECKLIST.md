@@ -44,6 +44,8 @@ All operations return `ApiResponse<T>`: `{ ok: true, data: T } | { ok: false, er
 
 ### Backend (`main` — Maitray)
 - Validate all payload shapes, string lengths, and disallowed server-managed overrides (`VALIDATION_ERROR`).
-- Derive `accountId` exclusively from Forge `req.context.accountId`.
+- Validate both `oldComponentId` and `proposedComponentId` against the active dataset at both `registerChange` and `analyzeChange` time: resolve by ID or code, require `node.type === 'COMPONENT'` (`NOT_FOUND` if missing, `VALIDATION_ERROR` if non-`COMPONENT` or same canonical ID).
+- Derive `accountId` exclusively from Forge `req.context.accountId`, and never expose reviewer account IDs in Rovo responses.
+- Compute `RovoRemediationSummary.approvalRequired` deterministically (`true` for `DRAFT` / `PENDING_APPROVAL` / `FAILED` without `approvedBy`; `false` for `APPROVED` / `REJECTED` / `PARTIALLY_CREATED` / `CREATED` / `FAILED` with `approvedBy`).
 - Enforce server-side approval state transitions, caller authorization (`proposal.approvedBy === callerAccountId`), atomic KVS proposal/index writes, and per-task Jira persistence + idempotency.
 - Expose live dataset validation diagnostics in `getHealth` without mutating stored datasets.

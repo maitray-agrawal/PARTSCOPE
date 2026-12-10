@@ -28,8 +28,12 @@
 1. **Unique identifiers:** Duplicate `node.id`, `dependency.id`, or `evidence.id` entries fail validation (`valid: false`, increments `duplicateIdentifierCount`).
 2. **Endpoint integrity:** Every `dependency.sourceId` and `dependency.targetId` must reference an existing `node.id` in `dataset.nodes`. Missing endpoints fail validation (`valid: false`).
 3. **Missing evidence references (non-fatal warning):** If `dependency.evidenceIds` references an ID absent from `dataset.evidence`, validation emits a deterministic warning, increments `unresolvedEvidenceReferenceCount`, and stays `valid: true` so [`EvidenceService`](../src/engine/EvidenceService.ts) can synthesize an explicit `MISSING` record (`sourceReference: "MISSING"`).
-4. **Dependency cycles (non-fatal warning):** Cyclic paths are detected and reported as diagnostic warnings without failing validation; [`ImpactEngine`](../src/engine/ImpactEngine.ts) bounds cycles safely via active-path tracking.
-5. **Repository enforcement:**
+4. **Dependency cycles (non-fatal warning):** Cyclic paths are detected via iterative explicit-stack DFS (avoiding recursion stack exhaustion on deep graphs) and reported as diagnostic warnings without failing validation; [`ImpactEngine`](../src/engine/ImpactEngine.ts) bounds cycles safely via active-path tracking.
+5. **Engineering component integrity:**
+   - [`ComponentService`](../src/backend/services/ComponentService.ts) resolves component references by exact ID or case-insensitive ID/code and enforces `node.type === 'COMPONENT'`.
+   - Missing component references return `NOT_FOUND`. Existing non-`COMPONENT` nodes (e.g. `VEHICLE_VARIANT`, `SPECIFICATION`) or same-canonical-node `oldComponentId`/`proposedComponentId` pairs return `VALIDATION_ERROR`.
+   - Both `ChangeService.registerChange` and `AssessmentService.analyzeChange` validate both `oldComponentId` and `proposedComponentId` against the current validated active dataset.
+6. **Repository enforcement:**
    - `GraphRepository.saveActiveDataset()` rejects invalid datasets with `VALIDATION_ERROR` before writing.
    - `GraphRepository.getActiveDataset()` validates both stored and fallback datasets and rejects invalid datasets with `VALIDATION_ERROR` (distinct from `STORAGE_ERROR`).
    - `GraphRepository.getActiveDatasetDiagnostics()` reports `DatasetDiagnostics` (`VALID` vs `INVALID`, warnings, error count, counts) without mutating or overwriting stored datasets.
