@@ -26,6 +26,7 @@
 ## 3. Graph Validation Rules
 
 1. **Unique identifiers:** Duplicate `node.id`, `dependency.id`, or `evidence.id` entries fail validation (`valid: false`, increments `duplicateIdentifierCount`).
+   Evidence records must also contain a string `summary` and a `reviewDate` that is either `null` or a valid calendar date in `YYYY-MM-DD` format. Previously stored records missing these fields will fail validation and must be corrected deliberately; validation does not overwrite them.
 2. **Endpoint integrity:** Every `dependency.sourceId` and `dependency.targetId` must reference an existing `node.id` in `dataset.nodes`. Missing endpoints fail validation (`valid: false`).
 3. **Missing evidence references (non-fatal warning):** If `dependency.evidenceIds` references an ID absent from `dataset.evidence`, validation emits a deterministic warning, increments `unresolvedEvidenceReferenceCount`, and stays `valid: true` so [`EvidenceService`](../src/engine/EvidenceService.ts) can synthesize an explicit `MISSING` record (`sourceReference: "MISSING"`).
 4. **Dependency cycles (non-fatal warning):** Cyclic paths are detected via iterative explicit-stack DFS (avoiding recursion stack exhaustion on deep graphs) and reported as diagnostic warnings without failing validation; [`ImpactEngine`](../src/engine/ImpactEngine.ts) bounds cycles safely via active-path tracking.

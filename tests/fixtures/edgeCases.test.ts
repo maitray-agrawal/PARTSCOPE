@@ -41,3 +41,15 @@ it.each(['node', 'edge', 'evidence', 'endpoint', 'classification', 'status'])(
     expect(JSON.stringify(fixture)).toBe(before);
   }
 );
+
+it.each(['summary', 'reviewDate'])('rejects evidence missing required %s', (field) => {
+  const fixture = structuredClone(diamond) as unknown as { evidence: Record<string, unknown>[] };
+  delete fixture.evidence[0][field];
+  expect(new DependencyDatasetValidator().validate(fixture).valid).toBe(false);
+});
+
+it.each(['2026-02-30', 'not-a-date', 42])('rejects invalid evidence review date %s', (value) => {
+  const fixture = structuredClone(diamond) as unknown as { evidence: Record<string, unknown>[] };
+  fixture.evidence[0].reviewDate = value;
+  expect(new DependencyDatasetValidator().validate(fixture).valid).toBe(false);
+});
