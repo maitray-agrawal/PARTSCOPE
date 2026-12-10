@@ -1,4 +1,6 @@
 import type {
+  DependencyRelationType,
+  EvidenceSourceType,
   EvidenceStatus,
   ImpactNodeType,
   RelationshipClassification,
@@ -23,6 +25,24 @@ export const IMPACT_NODE_TYPES: readonly ImpactNodeType[] = [
   'SPECIFICATION',
   'VALIDATION_PROCEDURE',
   'QUALITY_INVESTIGATION',
+] as const;
+
+export const DEPENDENCY_RELATION_TYPES: readonly DependencyRelationType[] = [
+  'USED_IN',
+  'GOVERNED_BY',
+  'VALIDATED_BY',
+  'INVESTIGATED_IN',
+  'REPLACED_BY',
+  'DEPENDS_ON',
+] as const;
+
+export const EVIDENCE_SOURCE_TYPES: readonly EvidenceSourceType[] = [
+  'ENGINEERING_SPEC',
+  'TEST_REPORT',
+  'SUPPLIER_NOTICE',
+  'QUALITY_RECORD',
+  'BOM_RECORD',
+  'CHANGE_RECORD',
 ] as const;
 
 /**

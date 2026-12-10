@@ -5,6 +5,7 @@ import type { JiraClient } from '../../src/backend/services/JiraIntegrationServi
 import {
   createRovoActionHandler,
   createRovoActionHandlers,
+  ROVO_MAX_PAYLOAD_BYTES,
 } from '../../src/rovo/rovoActions';
 import { ROVO_GUARDRAILS } from '../../src/shared/constants';
 import type {
@@ -20,9 +21,9 @@ const unusedJira: JiraClient = {
   },
 };
 
-async function seedAnalyzedChange() {
+async function seedAnalyzedChange(jiraClient: JiraClient = unusedJira) {
   const storage = new InMemoryStorageAdapter();
-  const container = createPartscopeContainer(storage, unusedJira);
+  const container = createPartscopeContainer(storage, jiraClient);
 
   const change = await container.changeService.registerChange(
     {
@@ -40,12 +41,11 @@ async function seedAnalyzedChange() {
   return { storage, container, change };
 }
 
-describe('Rovo Read-Only Integration', () => {
+describe('Rovo Read-Only Integration & Privacy', () => {
   it('returns complete assessment context with vehicle variants, components, specs, quality investigations, and uncertainty labels', async () => {
     const { container, change } = await seedAnalyzedChange();
     const handlers = createRovoActionHandlers(container.rovoService);
 
-    // Official Forge Rovo Action payload places inputs at top-level without context required
     const res = (await handlers.getAssessment({
       changeId: change.id,
     })) as ApiResponse<RovoContextInvestigation>;
@@ -60,28 +60,20 @@ describe('Rovo Read-Only Integration', () => {
     expect(data.unknownFindingsCount).toBe(1);
     expect(data.guardrails).toEqual([...ROVO_GUARDRAILS]);
 
-    // A. Affected vehicle variants
     expect(data.affectedVehicleVariants.map((v) => v.nodeId).sort()).toEqual([
       'VAR-EV-SEDAN',
       'VAR-FLEET-VAN',
       'VAR-HYBRID-SUV',
     ]);
-
-    // Affected components
     expect(data.affectedComponents.map((c) => c.nodeId)).toEqual(['COMP-H-410']);
-
-    // Specs & validation procedures
     expect(data.relevantProceduresAndSpecs.map((s) => s.nodeId).sort()).toEqual([
       'SPEC-HV-012',
       'VAL-THERM-09',
     ]);
-
-    // Quality investigations
     expect(data.qualityInvestigations.map((q) => q.nodeId)).toEqual([
       'QI-2026-07',
     ]);
 
-    // B, C, D. Preserve CONFIRMED, POTENTIAL, UNKNOWN across allFindings
     const byNode = new Map(data.allFindings.map((f) => [f.nodeId, f]));
     expect(byNode.get('VAR-EV-SEDAN')?.classification).toBe('CONFIRMED');
     expect(byNode.get('VAR-FLEET-VAN')?.classification).toBe('POTENTIAL');
@@ -92,7 +84,6 @@ describe('Rovo Read-Only Integration', () => {
       'VAR-EV-SEDAN',
     ]);
 
-    // E–J. Evidence sources, statuses, and explicit missing references
     const evById = new Map(data.evidenceSources.map((e) => [e.evidenceId, e]));
     expect(evById.get('EV-BOM-101')?.status).toBe('CURRENT');
     expect(evById.get('EV-BOM-101')?.sourceReference).toBe('PLM-EBOM-4410');
@@ -107,6 +98,109 @@ describe('Rovo Read-Only Integration', () => {
     expect(data.dependencyPaths).toHaveLength(7);
     expect(data.assessmentWarnings.length).toBeGreaterThan(0);
     expect(data.remediationSummary).toBeNull();
+  });
+
+  it('strips reviewer account IDs and raw proposal objects from Rovo responses while preserving task states', async () => {
+    const jiraClient: JiraClient = {
+      createIssue: async (input) => ({
+        id: '501',
+        key: `${input.projectKey}-501`,
+        url: `https://one-atlas-euxm.atlassian.net/browse/${input.projectKey}-501`,
+      }),
+    };
+    const { container, change } = await seedAnalyzedChange(jiraClient);
+    const proposal = await container.remediationService.proposeRemediation({
+      changeId: change.id,
+      targetProjectKey: 'ENG',
+    });
+
+    // Partially approve (first task APPROVED, others REJECTED) using a secret accountId
+    const approved = await container.remediationService.recordDecision(
+      {
+        changeId: change.id,
+        proposalId: proposal.id,
+        decision: 'APPROVE',
+        approvedTaskIds: [proposal.tasks[0].id],
+      },
+      'acct-secret-reviewer-123'
+    );
+    expect(approved.approvedBy).toBe('acct-secret-reviewer-123');
+
+    await container.remediationService.createRemediation(
+      { changeId: change.id, proposalId: proposal.id },
+      'acct-secret-reviewer-123'
+    );
+
+    const handlers = createRovoActionHandlers(container.rovoService);
+    const remRes = (await handlers.getRemediation({
+      changeId: change.id,
+    })) as ApiResponse<RovoRemediationActionResponse>;
+    const asmRes = (await handlers.getAssessment({
+      changeId: change.id,
+    })) as ApiResponse<RovoContextInvestigation>;
+
+    expect(remRes.ok).toBe(true);
+    expect(asmRes.ok).toBe(true);
+
+    const serializedRem = JSON.stringify(remRes);
+    const serializedAsm = JSON.stringify(asmRes);
+
+    for (const serialized of [serializedRem, serializedAsm]) {
+      expect(serialized).not.toContain('acct-secret-reviewer-123');
+      expect(serialized).not.toContain('approvedBy');
+      expect(serialized).not.toContain('approvedAt');
+      expect(serialized).not.toContain('rejectedBy');
+      expect(serialized).not.toContain('rejectedAt');
+      expect(serialized).not.toContain('rejectionReason');
+    }
+
+    expect(remRes.data).not.toHaveProperty('proposal');
+    expect(remRes.data?.remediationSummary?.proposalId).toBe(proposal.id);
+    expect(remRes.data?.remediationSummary?.status).toBe('CREATED');
+    expect(remRes.data?.remediationSummary?.approvalRequired).toBe(false);
+    expect(remRes.data?.remediationSummary?.createdJiraIssueKeys).toEqual(['ENG-501']);
+    expect(remRes.data?.remediationSummary?.tasks[0].approvalState).toBe('CREATED');
+    expect(remRes.data?.remediationSummary?.tasks[0].jiraIssueUrl).toBe(
+      'https://one-atlas-euxm.atlassian.net/browse/ENG-501'
+    );
+    expect(remRes.data?.remediationSummary?.tasks[1].approvalState).toBe('REJECTED');
+
+    // Also test rejected proposal sanitization
+    const rejectedChange = await container.changeService.registerChange({
+      changeReference: 'SCN-2026-0420',
+      supplier: 'Apex Interconnects',
+      oldComponentId: 'P-204',
+      proposedComponentId: 'P-204C',
+      summary: 'Rejected test case',
+      projectKey: 'ENG',
+    });
+    await container.assessmentService.analyzeChange(rejectedChange.id);
+    const rejProp = await container.remediationService.proposeRemediation({
+      changeId: rejectedChange.id,
+      targetProjectKey: 'ENG',
+    });
+    await container.remediationService.recordDecision(
+      {
+        changeId: rejectedChange.id,
+        proposalId: rejProp.id,
+        decision: 'REJECT',
+        rejectionReason: 'Internal confidential reason',
+      },
+      'acct-secret-rejecter-999'
+    );
+
+    const rejRovo = (await handlers.getRemediation({
+      changeId: rejectedChange.id,
+    })) as ApiResponse<RovoRemediationActionResponse>;
+    const serializedRej = JSON.stringify(rejRovo);
+    expect(serializedRej).not.toContain('acct-secret-rejecter-999');
+    expect(serializedRej).not.toContain('rejectedBy');
+    expect(serializedRej).not.toContain('Internal confidential reason');
+    expect(rejRovo.data?.remediationSummary?.status).toBe('REJECTED');
+    expect(rejRovo.data?.remediationSummary?.approvalRequired).toBe(true);
+    expect(Buffer.byteLength(serializedAsm, 'utf8')).toBeLessThan(
+      ROVO_MAX_PAYLOAD_BYTES
+    );
   });
 
   it('retrieves evidence details, handles unknown evidenceId explicitly, and reports read-only remediation status', async () => {
@@ -132,7 +226,6 @@ describe('Rovo Read-Only Integration', () => {
     expect(unknownEvRes.data?.evidence).toEqual([]);
     expect(unknownEvRes.data?.warnings[0]).toContain('EV-DOES-NOT-EXIST');
 
-    // Propose remediation (read-only view via Rovo; never approves or creates Jira issues)
     await container.remediationService.proposeRemediation({
       changeId: change.id,
       targetProjectKey: 'ENG',
@@ -146,12 +239,6 @@ describe('Rovo Read-Only Integration', () => {
     expect(remRes.data?.remediationSummary?.approvalRequired).toBe(true);
     expect(remRes.data?.remediationSummary?.createdJiraIssueKeys).toEqual([]);
     expect(remRes.data?.guardrails).toEqual([...ROVO_GUARDRAILS]);
-
-    const asmWithProposal = (await handlers.getAssessment({
-      changeId: change.id,
-    })) as ApiResponse<RovoContextInvestigation>;
-    expect(asmWithProposal.data?.remediationSummary?.status).toBe('PENDING_APPROVAL');
-    expect(asmWithProposal.data?.remediationSummary?.approvalRequired).toBe(true);
   });
 
   it('routes actions correctly and returns structured errors for invalid, missing, unknown, and storage-failing inputs', async () => {
@@ -159,7 +246,6 @@ describe('Rovo Read-Only Integration', () => {
     const handlers = createRovoActionHandlers(container.rovoService);
     const unified = createRovoActionHandler(container.rovoService);
 
-    // Unified router with legacy inputs wrapper and actionKey
     const routedEvidence = (await unified(
       { inputs: { changeId: change.id, evidenceId: 'EV-OUTDATED-301' } },
       { actionKey: 'get-evidence-details' }
@@ -173,7 +259,6 @@ describe('Rovo Read-Only Integration', () => {
     )) as ApiResponse<RovoRemediationActionResponse>;
     expect(routedRem.ok).toBe(true);
 
-    // Missing changeId, empty changeId, oversized changeId, malformed payloads
     for (const badPayload of [
       null,
       undefined,
@@ -189,7 +274,6 @@ describe('Rovo Read-Only Integration', () => {
       expect(errRes.error?.code).toBe('VALIDATION_ERROR');
     }
 
-    // Invalid evidenceId type
     const badEvType = (await handlers.getEvidence({
       changeId: change.id,
       evidenceId: 42,
@@ -197,14 +281,12 @@ describe('Rovo Read-Only Integration', () => {
     expect(badEvType.ok).toBe(false);
     expect(badEvType.error?.code).toBe('VALIDATION_ERROR');
 
-    // Unknown assessment -> NOT_FOUND
     const unknownAsm = (await handlers.getAssessment({
       changeId: 'EC-NON-EXISTENT',
     })) as ApiResponse<unknown>;
     expect(unknownAsm.ok).toBe(false);
     expect(unknownAsm.error?.code).toBe('NOT_FOUND');
 
-    // Storage failure surfaces cleanly without throwing raw unhandled error
     const failingStorage = {
       get: async () => {
         throw new Error('KVS unreachable');

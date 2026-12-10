@@ -103,15 +103,28 @@ export function createPartscopeHandlers(container: PartscopeContainer) {
   return {
     [RESOLVER_OPERATIONS.GET_HEALTH]: async () => {
       try {
-        const dataset = await container.componentService.getDataset();
+        const diagnostics =
+          await container.componentService.getDatasetDiagnostics();
         const health: AppHealthResponse = {
           service: 'PARTSCOPE',
           version: '0.1.0',
           timestamp: new Date().toISOString(),
           storageReady: true,
-          datasetNodeCount: dataset.nodes.length,
+          datasetNodeCount: diagnostics.validation.nodeCount,
           rovoConfiguredInManifest: true,
           rovoVerifiedInSite: false,
+          activeDatasetId: diagnostics.datasetId,
+          activeDatasetVersion: diagnostics.version,
+          datasetValidationStatus: diagnostics.validation.valid
+            ? 'VALID'
+            : 'INVALID',
+          datasetValidationWarnings: diagnostics.validation.warnings,
+          datasetValidationErrorCount: diagnostics.validation.errors.length,
+          datasetDependencyCount: diagnostics.validation.dependencyCount,
+          datasetEvidenceCount: diagnostics.validation.evidenceCount,
+          ...(diagnostics.validation.errors.length > 0
+            ? { diagnosticError: diagnostics.validation.errors[0] }
+            : {}),
         };
         return okResponse(health);
       } catch (err) {

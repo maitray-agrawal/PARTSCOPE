@@ -63,6 +63,11 @@ function toRovoFindingView(
   };
 }
 
+/**
+ * Produces a privacy-minimized, read-only Rovo remediation summary.
+ * Excludes reviewer account identifiers (approvedBy, rejectedBy) and
+ * raw internal RemediationProposal metadata.
+ */
 function toRovoRemediationSummary(
   proposal: RemediationProposal | undefined
 ): RovoRemediationSummary | null {
@@ -77,11 +82,6 @@ function toRovoRemediationSummary(
     status: proposal.status,
     approvalRequired:
       proposal.status !== 'APPROVED' && proposal.status !== 'CREATED',
-    approvedBy: proposal.approvedBy,
-    approvedAt: proposal.approvedAt,
-    rejectedBy: proposal.rejectedBy,
-    rejectedAt: proposal.rejectedAt,
-    rejectionReason: proposal.rejectionReason,
     taskCount: proposal.tasks.length,
     createdJiraIssueKeys,
     tasks: proposal.tasks.map((t) => ({
@@ -90,7 +90,7 @@ function toRovoRemediationSummary(
       approvalState: t.approvalState,
       classification: t.classification,
       jiraIssueKey: t.jiraIssueKey,
-      jiraIssueUrl: t.jiraIssueUrl,
+      ...(t.jiraIssueUrl ? { jiraIssueUrl: t.jiraIssueUrl } : {}),
     })),
   };
 }
@@ -98,7 +98,7 @@ function toRovoRemediationSummary(
 /**
  * Read-only Rovo contextual investigation service over persisted PARTSCOPE records.
  * Never alters graph reachability, upgrades uncertainty labels, invents evidence,
- * or authorizes Jira issue creation.
+ * exposes reviewer account identifiers, or authorizes Jira issue creation.
  */
 export class RovoIntegrationService {
   constructor(
@@ -151,7 +151,6 @@ export class RovoIntegrationService {
     return {
       changeId,
       remediationSummary: toRovoRemediationSummary(proposal),
-      proposal: proposal ?? null,
       guardrails: [...ROVO_GUARDRAILS],
     };
   }

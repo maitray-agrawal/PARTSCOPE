@@ -1,6 +1,9 @@
 import type { DependencyDataset, ImpactNode } from '../../shared/types';
 import { PartscopeError } from '../errors';
-import { GraphRepository } from '../repositories/GraphRepository';
+import {
+  GraphRepository,
+  type DatasetDiagnostics,
+} from '../repositories/GraphRepository';
 
 export class ComponentService {
   constructor(private readonly graphRepo: GraphRepository) {}
@@ -9,8 +12,12 @@ export class ComponentService {
     return this.graphRepo.getActiveDataset();
   }
 
+  public async getDatasetDiagnostics(): Promise<DatasetDiagnostics> {
+    return this.graphRepo.getActiveDatasetDiagnostics();
+  }
+
   public async resolveComponent(componentIdOrCode: string): Promise<ImpactNode> {
-    const query = componentIdOrCode?.trim();
+    const query = typeof componentIdOrCode === 'string' ? componentIdOrCode.trim() : '';
     if (!query) {
       throw new PartscopeError('VALIDATION_ERROR', 'Component identifier is required.');
     }

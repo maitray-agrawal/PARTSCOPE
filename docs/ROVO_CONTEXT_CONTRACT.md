@@ -42,11 +42,20 @@ All three Forge `action` modules use `actionVerb: GET` and dedicated exported ha
 | `get-evidence-details` | `index.rovoGetEvidence` | `changeId: string` (required), `evidenceId?: string` | `ApiResponse<RovoEvidenceActionResponse>` |
 | `get-remediation-summary` | `index.rovoGetRemediation` | `changeId: string` (required) | `ApiResponse<RovoRemediationActionResponse>` |
 
-Action handlers accept Forge's official top-level `payload` inputs (`payload.changeId`, `payload.evidenceId`) as well as `payload.inputs` wrappers for compatibility, and operate safely even when `context` is omitted. User account identifiers supplied inside `payload` are ignored/never trusted as authorization identity.
+Action handlers accept Forge's official top-level `payload` inputs (`payload.changeId`, `payload.evidenceId`) as well as `payload.inputs` wrappers for compatibility, and operate safely even when `context` is omitted. User account identifiers supplied inside `payload` are ignored and never trusted as authorization identity.
 
 ---
 
-## 3. `RovoContextInvestigation` Structure
+## 3. Privacy Minimization & Sanitized Remediation Projection
+
+Rovo responses intentionally strip reviewer account identifiers and internal-only proposal metadata:
+- `RovoRemediationSummary` exposes ONLY: `proposalId`, `status`, `approvalRequired`, `taskCount`, `createdJiraIssueKeys`, and sanitized `tasks[]` (`id`, `title`, `approvalState`, `classification`, `jiraIssueKey`, optional `jiraIssueUrl`).
+- `approvedBy`, `approvedAt`, `rejectedBy`, `rejectedAt`, `rejectionReason`, and raw internal `RemediationProposal` objects (`assessmentId`, `description`, `targetProjectKey`, `lastError`) are **excluded** from all Rovo responses.
+- `RovoRemediationActionResponse` returns `{ changeId, remediationSummary, guardrails }` — never the internal `RemediationProposal` entity.
+
+---
+
+## 4. `RovoContextInvestigation` Structure
 
 Returned by `get-assessment-context` (`rovoGetAssessment`) and resolver `investigateWithRovo`:
 
@@ -65,13 +74,13 @@ Returned by `get-assessment-context` (`rovoGetAssessment`) and resolver `investi
 - `evidenceSources`: normalized `RovoEvidenceRecord[]` of all cited assessment evidence
 - `dependencyPaths`: `RovoDependencyPathView[]`
 - `assessmentWarnings`: `string[]`
-- `remediationSummary`: read-only `RovoRemediationSummary | null`
+- `remediationSummary`: sanitized `RovoRemediationSummary | null`
 - `guardrails`: `ROVO_GUARDRAILS`
 
 ---
 
-## 4. Evidence Provenance, Security & Payload Size
+## 5. Evidence Provenance, Security & Payload Size
 
 - **Evidence provenance:** Every `RovoFindingView.evidenceReferences` entry resolves `evidenceId` against persisted `Assessment.evidence` (`"<id>:<sourceReference> (<status>)"` or `"<id>:MISSING"`). Missing evidence remains explicitly marked `sourceReference: "MISSING"` and `status: "MISSING"`.
 - **Security:** Actions are strictly `GET` read-only. They have no reference to `JiraIntegrationService.createIssue` or `RemediationService.recordDecision`/`createRemediation`.
-- **Payload size limit:** Atlassian Forge Rovo action payloads are limited to **5 MB**. `rovoActions.ts` normalizes finding and evidence structures (avoiding full-record duplication inside per-finding objects) and enforces `ROVO_MAX_PAYLOAD_BYTES = 5 * 1024 * 1024` via `Buffer.byteLength`.
+- **Payload size limit:** Atlassian Forge Rovo action payloads are limited to **5 MB**. `rovoActions.ts` normalizes finding and evidence structures and enforces `ROVO_MAX_PAYLOAD_BYTES = 5 * 1024 * 1024` via `Buffer.byteLength`.

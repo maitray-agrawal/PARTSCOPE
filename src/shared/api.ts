@@ -171,11 +171,6 @@ export interface RovoRemediationSummary {
   proposalId: string;
   status: string;
   approvalRequired: boolean;
-  approvedBy: string | null;
-  approvedAt: string | null;
-  rejectedBy: string | null;
-  rejectedAt: string | null;
-  rejectionReason: string | null;
   taskCount: number;
   createdJiraIssueKeys: string[];
   tasks: Array<{
@@ -184,7 +179,7 @@ export interface RovoRemediationSummary {
     approvalState: string;
     classification: string;
     jiraIssueKey: string | null;
-    jiraIssueUrl: string | null;
+    jiraIssueUrl?: string | null;
   }>;
 }
 
@@ -228,7 +223,6 @@ export interface RovoEvidenceActionResponse {
 export interface RovoRemediationActionResponse {
   changeId: string;
   remediationSummary: RovoRemediationSummary | null;
-  proposal: RemediationProposal | null;
   guardrails: string[];
 }
 
@@ -244,4 +238,12 @@ export interface AppHealthResponse {
   datasetNodeCount: number;
   rovoConfiguredInManifest: boolean;
   rovoVerifiedInSite: boolean;
+  activeDatasetId?: string;
+  activeDatasetVersion?: string;
+  datasetValidationStatus?: 'VALID' | 'INVALID';
+  datasetValidationWarnings?: string[];
+  datasetValidationErrorCount?: number;
+  datasetDependencyCount?: number;
+  datasetEvidenceCount?: number;
+  diagnosticError?: string;
 }
