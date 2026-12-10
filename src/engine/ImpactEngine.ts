@@ -40,6 +40,10 @@ interface AccumulatedNodeRecord {
   pathEdgeSummaries: string[];
 }
 
+// Exact simple-path enumeration can grow exponentially on dense graphs. Fail
+// explicitly instead of returning a silently incomplete impact assessment.
+const MAX_TRAVERSAL_STATES = 100_000;
+
 function combinePathClassification(
   current: RelationshipClassification,
   edge: RelationshipClassification
@@ -72,7 +76,7 @@ function buildAdjacencyList(
  *
  * Guarantees:
  * - Direct and multi-hop traversal via deterministic BFS.
- * - Cycle detection via active-path tracking and per-(node, classification) expansion bounds.
+ * - Cycle detection via active-path tracking and a bounded number of path states.
  * - Deduplicated findings per target node while preserving alternatePathCount and evidence IDs.
  * - Strict uncertainty semantics: never upgrades POTENTIAL or UNKNOWN unless an explicit CONFIRMED path exists.
  */
@@ -104,10 +108,6 @@ export class ImpactEngine {
     const cyclesDetected: string[] = [];
     const findingsMap = new Map<string, AccumulatedNodeRecord>();
 
-    // Track (nodeId -> lowest rank already expanded) to prevent exponential blowup
-    // while still exploring stronger-classification paths if discovered later.
-    const bestExpandedRank = new Map<string, number>();
-
     const queue: TraversalState[] = [
       {
         nodeId: rootNode.id,
@@ -119,10 +119,9 @@ export class ImpactEngine {
       },
     ];
 
-    bestExpandedRank.set(rootNode.id, 0);
-
-    while (queue.length > 0) {
-      const current = queue.shift()!;
+    let queueIndex = 0;
+    while (queueIndex < queue.length) {
+      const current = queue[queueIndex++];
       const outgoing = adjacency.get(current.nodeId) ?? [];
 
       for (const edge of outgoing) {
@@ -194,18 +193,17 @@ export class ImpactEngine {
           }
         }
 
-        const prevExpandedRank = bestExpandedRank.get(targetNode.id);
-        if (prevExpandedRank === undefined || nextRank < prevExpandedRank) {
-          bestExpandedRank.set(targetNode.id, nextRank);
-          queue.push({
-            nodeId: targetNode.id,
-            depth: nextDepth,
-            pathNodeIds: nextPathNodeIds,
-            pathEdgeIds: nextEdgeIds,
-            pathEvidenceIds: nextEvidenceIds,
-            classification: nextClassification,
-          });
+        if (queue.length >= MAX_TRAVERSAL_STATES) {
+          throw new Error(`Impact traversal exceeded the limit of ${MAX_TRAVERSAL_STATES} path states; assessment is incomplete.`);
         }
+        queue.push({
+          nodeId: targetNode.id,
+          depth: nextDepth,
+          pathNodeIds: nextPathNodeIds,
+          pathEdgeIds: nextEdgeIds,
+          pathEvidenceIds: nextEvidenceIds,
+          classification: nextClassification,
+        });
       }
     }
 
