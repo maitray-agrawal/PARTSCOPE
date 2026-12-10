@@ -1,7 +1,7 @@
-import type { RegisterChangeRequest } from '../../shared/api.js';
-import type { EngineeringChange, EngineeringChangeStatus } from '../../shared/types.js';
-import { PartscopeError } from '../errors.js';
-import { ChangeRepository } from '../repositories/ChangeRepository.js';
+import type { RegisterChangeRequest } from '../../shared/api';
+import type { EngineeringChange, EngineeringChangeStatus } from '../../shared/types';
+import { PartscopeError } from '../errors';
+import { ChangeRepository } from '../repositories/ChangeRepository';
 
 function sanitizeIdPart(value: string): string {
   return value

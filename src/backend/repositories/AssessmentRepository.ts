@@ -1,5 +1,5 @@
-import type { Assessment } from '../../shared/types.js';
-import type { StorageAdapter } from './StorageAdapter.js';
+import type { Assessment } from '../../shared/types';
+import type { StorageAdapter } from './StorageAdapter';
 
 const ASSESSMENT_PREFIX = 'assessment:';
 

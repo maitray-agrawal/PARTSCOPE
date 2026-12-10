@@ -2,8 +2,8 @@ import type {
   Evidence,
   EvidenceStatus,
   ImpactFinding,
-} from '../shared/types.js';
-import { indexEvidenceById, resolveWorstEvidenceStatus } from './ImpactEngine.js';
+} from '../shared/types';
+import { indexEvidenceById, resolveWorstEvidenceStatus } from './ImpactEngine';
 
 export interface EvidenceEvaluationResult {
   findings: ImpactFinding[];

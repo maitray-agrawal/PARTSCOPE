@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { ImpactEngine } from '../../src/engine/ImpactEngine.js';
-import { SYNTHETIC_SEED_DATASET } from '../../src/backend/fixtures/syntheticSeed.js';
-import type { DependencyDataset } from '../../src/shared/types.js';
+import { ImpactEngine } from '../../src/engine/ImpactEngine';
+import { SYNTHETIC_SEED_DATASET } from '../../src/backend/fixtures/syntheticSeed';
+import type { DependencyDataset } from '../../src/shared/types';
 
 describe('ImpactEngine', () => {
   const engine = new ImpactEngine();

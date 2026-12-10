@@ -1,2 +1,2 @@
-export * from './ImpactEngine.js';
-export * from './EvidenceService.js';
+export * from './ImpactEngine';
+export * from './EvidenceService';

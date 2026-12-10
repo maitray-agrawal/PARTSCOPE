@@ -21,8 +21,8 @@ import type {
   RegisterChangeRequest,
   RegisterChangeResponse,
   RovoContextInvestigation,
-} from '../../../shared/api.js';
-import { RESOLVER_OPERATIONS } from '../../../shared/constants.js';
+} from '../../../shared/api';
+import { RESOLVER_OPERATIONS } from '../../../shared/constants';
 
 function isMetadataWrapper<T>(
   value: T | { body: T }

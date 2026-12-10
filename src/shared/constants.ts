@@ -2,7 +2,7 @@ import type {
   EvidenceStatus,
   ImpactNodeType,
   RelationshipClassification,
-} from './types.js';
+} from './types';
 
 export const RELATIONSHIP_CLASSIFICATIONS: readonly RelationshipClassification[] = [
   'CONFIRMED',

@@ -1,6 +1,6 @@
-import type { DependencyDataset } from '../../shared/types.js';
-import { SYNTHETIC_SEED_DATASET } from '../fixtures/syntheticSeed.js';
-import type { StorageAdapter } from './StorageAdapter.js';
+import type { DependencyDataset } from '../../shared/types';
+import { SYNTHETIC_SEED_DATASET } from '../fixtures/syntheticSeed';
+import type { StorageAdapter } from './StorageAdapter';
 
 const ACTIVE_DATASET_KEY = 'dataset:active';
 

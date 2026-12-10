@@ -1,4 +1,4 @@
-import type { StorageAdapter, StorageEntry } from './StorageAdapter.js';
+import type { StorageAdapter, StorageEntry } from './StorageAdapter';
 
 /**
  * Deterministic in-memory storage adapter for unit and integration tests.

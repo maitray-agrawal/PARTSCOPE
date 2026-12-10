@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { InMemoryStorageAdapter } from '../../src/backend/repositories/InMemoryStorageAdapter.js';
-import { createPartscopeContainer } from '../../src/backend/resolvers/partscopeResolver.js';
-import type { JiraClient } from '../../src/backend/services/JiraIntegrationService.js';
+import { InMemoryStorageAdapter } from '../../src/backend/repositories/InMemoryStorageAdapter';
+import { createPartscopeContainer } from '../../src/backend/resolvers/partscopeResolver';
+import type { JiraClient } from '../../src/backend/services/JiraIntegrationService';
 import {
   createRovoActionHandler,
   createRovoActionHandlers,
-} from '../../src/rovo/rovoActions.js';
-import { ROVO_GUARDRAILS } from '../../src/shared/constants.js';
-import type { RovoContextInvestigation } from '../../src/shared/api.js';
+} from '../../src/rovo/rovoActions';
+import { ROVO_GUARDRAILS } from '../../src/shared/constants';
+import type { RovoContextInvestigation } from '../../src/shared/api';
 
 const unusedJira: JiraClient = {
   createIssue: async () => {

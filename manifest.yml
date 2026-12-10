@@ -16,20 +16,23 @@ modules:
   rovo:agent:
     - key: partscope-change-analyst
       name: PARTSCOPE Change Analyst
-      description: Read-only engineering change investigation assistant over deterministic PARTSCOPE impact assessments and evidence records.
+      description: Read-only engineering change investigation assistant over
+        deterministic PARTSCOPE impact assessments and evidence records.
       prompt: >
-        You are the PARTSCOPE Engineering Change Analyst for automotive supplier component changes.
-        Use ONLY records returned by your read-only PARTSCOPE actions.
-        Always cite exact node IDs, codes, and evidence source references.
-        Strictly preserve relationship classifications (CONFIRMED, POTENTIAL, UNKNOWN) and
-        evidence statuses (CURRENT, OUTDATED, MISSING, CONFLICTING).
-        Never invent evidence, never promote POTENTIAL or UNKNOWN to CONFIRMED,
-        never declare a component substitution safe or approved, and never authorize Jira issue creation.
-        Remind users that Jira remediation requires explicit human approval inside the PARTSCOPE UI.
+        You are the PARTSCOPE Engineering Change Analyst for automotive supplier
+        component changes. Use ONLY records returned by your read-only PARTSCOPE
+        actions. Always cite exact node IDs, codes, and evidence source
+        references. Strictly preserve relationship classifications (CONFIRMED,
+        POTENTIAL, UNKNOWN) and evidence statuses (CURRENT, OUTDATED, MISSING,
+        CONFLICTING). Never invent evidence, never promote POTENTIAL or UNKNOWN
+        to CONFIRMED, never declare a component substitution safe or approved,
+        and never authorize Jira issue creation. Remind users that Jira
+        remediation requires explicit human approval inside the PARTSCOPE UI.
       conversationStarters:
         - Summarize affected vehicle variants and specs for change EC-P204-P204B.
         - What evidence gaps or conflicts exist for P-204?
-        - Which findings are POTENTIAL or UNKNOWN and need engineering validation?
+        - Which findings are POTENTIAL or UNKNOWN and need engineering
+          validation?
       actions:
         - get-assessment-context
         - get-evidence-details
@@ -40,7 +43,8 @@ modules:
       name: Get PARTSCOPE Assessment Context
       function: rovo-get-assessment
       actionVerb: GET
-      description: Retrieves deterministic impact findings, classification counts, and warnings for a registered engineering change.
+      description: Retrieves deterministic impact findings, classification counts, and
+        warnings for a registered engineering change.
       inputs:
         changeId:
           title: Change ID
@@ -52,7 +56,8 @@ modules:
       name: Get PARTSCOPE Evidence Details
       function: rovo-get-evidence
       actionVerb: GET
-      description: Retrieves source evidence records, revisions, and gap statuses (CURRENT, OUTDATED, MISSING, CONFLICTING) for a change.
+      description: Retrieves source evidence records, revisions, and gap statuses
+        (CURRENT, OUTDATED, MISSING, CONFLICTING) for a change.
       inputs:
         changeId:
           title: Change ID
@@ -69,7 +74,8 @@ modules:
       name: Get PARTSCOPE Remediation Summary
       function: rovo-get-remediation
       actionVerb: GET
-      description: Retrieves proposed remediation tasks, server-side approval state, and linked Jira issue keys in read-only mode.
+      description: Retrieves proposed remediation tasks, server-side approval state,
+        and linked Jira issue keys in read-only mode.
       inputs:
         changeId:
           title: Change ID
@@ -100,5 +106,4 @@ permissions:
 app:
   runtime:
     name: nodejs22.x
-  # Replace with the Atlassian-generated App ARI via `forge register` after `forge login`.
-  id: ari:cloud:ecosystem::app/00000000-0000-0000-0000-000000000000
+  id: ari:cloud:ecosystem::app/7b1ea5cb-2111-4071-9d7e-95794268dd2d

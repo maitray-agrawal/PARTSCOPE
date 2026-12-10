@@ -1,7 +1,7 @@
 import {
   CLASSIFICATION_PATH_WEAKNESS_RANK,
   EVIDENCE_SEVERITY_RANK,
-} from '../shared/constants.js';
+} from '../shared/constants';
 import type {
   Dependency,
   DependencyDataset,
@@ -10,7 +10,7 @@ import type {
   ImpactFinding,
   ImpactNode,
   RelationshipClassification,
-} from '../shared/types.js';
+} from '../shared/types';
 
 export interface ImpactTraversalResult {
   rootNode: ImpactNode;

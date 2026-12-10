@@ -1,13 +1,13 @@
-import { ForgeKvsAdapter } from './backend/repositories/ForgeKvsAdapter.js';
+import { ForgeKvsAdapter } from './backend/repositories/ForgeKvsAdapter';
 import {
   buildForgeResolver,
   createPartscopeContainer,
-} from './backend/resolvers/partscopeResolver.js';
-import { JiraIntegrationService } from './backend/services/JiraIntegrationService.js';
+} from './backend/resolvers/partscopeResolver';
+import { JiraIntegrationService } from './backend/services/JiraIntegrationService';
 import {
   createRovoActionHandler,
   createRovoActionHandlers,
-} from './rovo/rovoActions.js';
+} from './rovo/rovoActions';
 
 const storage = new ForgeKvsAdapter();
 const jiraClient = new JiraIntegrationService();

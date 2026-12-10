@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import type { AppHealthResponse } from '../../shared/api.js';
-import { partscopeApi } from './api/forgeClient.js';
+import type { AppHealthResponse } from '../../shared/api';
+import { partscopeApi } from './api/forgeClient';
 
 /**
  * Minimal Forge installation verification shell on `main`.

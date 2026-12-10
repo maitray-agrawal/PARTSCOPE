@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { PartscopeError } from '../../src/backend/errors.js';
-import { InMemoryStorageAdapter } from '../../src/backend/repositories/InMemoryStorageAdapter.js';
-import { createPartscopeContainer } from '../../src/backend/resolvers/partscopeResolver.js';
+import { PartscopeError } from '../../src/backend/errors';
+import { InMemoryStorageAdapter } from '../../src/backend/repositories/InMemoryStorageAdapter';
+import { createPartscopeContainer } from '../../src/backend/resolvers/partscopeResolver';
 import type {
   CreatedJiraIssue,
   CreateJiraIssueInput,
   JiraClient,
-} from '../../src/backend/services/JiraIntegrationService.js';
+} from '../../src/backend/services/JiraIntegrationService';
 
 class StubJiraClient implements JiraClient {
   public calls: CreateJiraIssueInput[] = [];

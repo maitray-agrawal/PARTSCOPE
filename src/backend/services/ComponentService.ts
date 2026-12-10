@@ -1,6 +1,6 @@
-import type { DependencyDataset, ImpactNode } from '../../shared/types.js';
-import { PartscopeError } from '../errors.js';
-import { GraphRepository } from '../repositories/GraphRepository.js';
+import type { DependencyDataset, ImpactNode } from '../../shared/types';
+import { PartscopeError } from '../errors';
+import { GraphRepository } from '../repositories/GraphRepository';
 
 export class ComponentService {
   constructor(private readonly graphRepo: GraphRepository) {}

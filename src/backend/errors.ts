@@ -1,4 +1,4 @@
-import type { ApiError, ApiErrorCode, ApiResponse } from '../shared/api.js';
+import type { ApiError, ApiErrorCode, ApiResponse } from '../shared/api';
 
 export class PartscopeError extends Error {
   public readonly code: ApiErrorCode;

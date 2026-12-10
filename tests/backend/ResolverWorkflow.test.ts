@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { InMemoryStorageAdapter } from '../../src/backend/repositories/InMemoryStorageAdapter.js';
+import { InMemoryStorageAdapter } from '../../src/backend/repositories/InMemoryStorageAdapter';
 import {
   createPartscopeContainer,
   createPartscopeHandlers,
-} from '../../src/backend/resolvers/partscopeResolver.js';
-import type { JiraClient } from '../../src/backend/services/JiraIntegrationService.js';
-import { RESOLVER_OPERATIONS } from '../../src/shared/constants.js';
+} from '../../src/backend/resolvers/partscopeResolver';
+import type { JiraClient } from '../../src/backend/services/JiraIntegrationService';
+import { RESOLVER_OPERATIONS } from '../../src/shared/constants';
 
 const mockJira: JiraClient = {
   createIssue: async (input) => ({

@@ -1,5 +1,5 @@
 import { makeResolver, type Request } from '@forge/resolver';
-import { RESOLVER_OPERATIONS } from '../../shared/constants.js';
+import { RESOLVER_OPERATIONS } from '../../shared/constants';
 import type {
   AnalyzeChangeRequest,
   AppHealthResponse,
@@ -11,19 +11,19 @@ import type {
   ProposeRemediationRequest,
   RecordRemediationDecisionRequest,
   RegisterChangeRequest,
-} from '../../shared/api.js';
-import { RovoIntegrationService } from '../../rovo/RovoIntegrationService.js';
-import { errorResponse, okResponse } from '../errors.js';
-import { AssessmentRepository } from '../repositories/AssessmentRepository.js';
-import { ChangeRepository } from '../repositories/ChangeRepository.js';
-import { GraphRepository } from '../repositories/GraphRepository.js';
-import { RemediationRepository } from '../repositories/RemediationRepository.js';
-import type { StorageAdapter } from '../repositories/StorageAdapter.js';
-import { AssessmentService } from '../services/AssessmentService.js';
-import { ChangeService } from '../services/ChangeService.js';
-import { ComponentService } from '../services/ComponentService.js';
-import type { JiraClient } from '../services/JiraIntegrationService.js';
-import { RemediationService } from '../services/RemediationService.js';
+} from '../../shared/api';
+import { RovoIntegrationService } from '../../rovo/RovoIntegrationService';
+import { errorResponse, okResponse } from '../errors';
+import { AssessmentRepository } from '../repositories/AssessmentRepository';
+import { ChangeRepository } from '../repositories/ChangeRepository';
+import { GraphRepository } from '../repositories/GraphRepository';
+import { RemediationRepository } from '../repositories/RemediationRepository';
+import type { StorageAdapter } from '../repositories/StorageAdapter';
+import { AssessmentService } from '../services/AssessmentService';
+import { ChangeService } from '../services/ChangeService';
+import { ComponentService } from '../services/ComponentService';
+import type { JiraClient } from '../services/JiraIntegrationService';
+import { RemediationService } from '../services/RemediationService';
 
 export interface PartscopeContainer {
   changeService: ChangeService;

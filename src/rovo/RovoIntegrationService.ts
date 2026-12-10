@@ -1,8 +1,8 @@
-import { ROVO_GUARDRAILS } from '../shared/constants.js';
-import type { RovoContextInvestigation } from '../shared/api.js';
-import type { Assessment, RemediationProposal } from '../shared/types.js';
-import { AssessmentService } from '../backend/services/AssessmentService.js';
-import { RemediationService } from '../backend/services/RemediationService.js';
+import { ROVO_GUARDRAILS } from '../shared/constants';
+import type { RovoContextInvestigation } from '../shared/api';
+import type { Assessment, RemediationProposal } from '../shared/types';
+import { AssessmentService } from '../backend/services/AssessmentService';
+import { RemediationService } from '../backend/services/RemediationService';
 
 export interface RovoContextOptions {
   verifiedInSite?: boolean;

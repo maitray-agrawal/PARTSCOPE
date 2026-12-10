@@ -1,5 +1,5 @@
-import type { RemediationProposal } from '../../shared/types.js';
-import type { StorageAdapter } from './StorageAdapter.js';
+import type { RemediationProposal } from '../../shared/types';
+import type { StorageAdapter } from './StorageAdapter';
 
 const PROPOSAL_PREFIX = 'remediation:';
 const PROPOSAL_BY_CHANGE_PREFIX = 'remediation-by-change:';

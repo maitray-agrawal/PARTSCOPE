@@ -1,5 +1,5 @@
-import { errorResponse, okResponse, PartscopeError } from '../backend/errors.js';
-import { RovoIntegrationService } from './RovoIntegrationService.js';
+import { errorResponse, okResponse, PartscopeError } from '../backend/errors';
+import { RovoIntegrationService } from './RovoIntegrationService';
 
 export interface RovoActionPayload {
   inputs?: {

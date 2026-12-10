@@ -3,7 +3,7 @@ import type {
   EngineeringChange,
   Evidence,
   RemediationProposal,
-} from './types.js';
+} from './types';
 
 /**
  * Standard resolver error codes returned across the Forge resolver boundary.

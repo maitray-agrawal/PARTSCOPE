@@ -1,9 +1,9 @@
-import { EvidenceService, ImpactEngine } from '../../engine/index.js';
+import { EvidenceService, ImpactEngine } from '../../engine/index';
 import {
   EVIDENCE_STATUSES,
   IMPACT_NODE_TYPES,
   RELATIONSHIP_CLASSIFICATIONS,
-} from '../../shared/constants.js';
+} from '../../shared/constants';
 import type {
   Assessment,
   AssessmentSummaryCounts,
@@ -12,11 +12,11 @@ import type {
   ImpactFinding,
   ImpactNodeType,
   RelationshipClassification,
-} from '../../shared/types.js';
-import { PartscopeError } from '../errors.js';
-import { AssessmentRepository } from '../repositories/AssessmentRepository.js';
-import { ChangeService } from './ChangeService.js';
-import { ComponentService } from './ComponentService.js';
+} from '../../shared/types';
+import { PartscopeError } from '../errors';
+import { AssessmentRepository } from '../repositories/AssessmentRepository';
+import { ChangeService } from './ChangeService';
+import { ComponentService } from './ComponentService';
 
 function computeSummaryCounts(
   findings: readonly ImpactFinding[],

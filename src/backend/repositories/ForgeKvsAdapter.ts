@@ -1,6 +1,6 @@
 import { kvs, WhereConditions } from '@forge/kvs';
-import { PartscopeError } from '../errors.js';
-import type { StorageAdapter, StorageEntry } from './StorageAdapter.js';
+import { PartscopeError } from '../errors';
+import type { StorageAdapter, StorageEntry } from './StorageAdapter';
 
 /**
  * Production Forge Key-Value Store adapter backed by @forge/kvs.

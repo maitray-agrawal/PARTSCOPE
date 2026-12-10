@@ -1,4 +1,4 @@
-import type { DependencyDataset } from '../../shared/types.js';
+import type { DependencyDataset } from '../../shared/types';
 
 /**
  * Internal synthetic seed dataset for P-204 -> P-204B backend verification.

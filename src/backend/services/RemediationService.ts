@@ -3,19 +3,19 @@ import type {
   CreateRemediationResponse,
   ProposeRemediationRequest,
   RecordRemediationDecisionRequest,
-} from '../../shared/api.js';
+} from '../../shared/api';
 import type {
   Assessment,
   EngineeringChange,
   ImpactFinding,
   RemediationProposal,
   RemediationTask,
-} from '../../shared/types.js';
-import { PartscopeError } from '../errors.js';
-import { RemediationRepository } from '../repositories/RemediationRepository.js';
-import { AssessmentService } from './AssessmentService.js';
-import { ChangeService } from './ChangeService.js';
-import type { JiraClient } from './JiraIntegrationService.js';
+} from '../../shared/types';
+import { PartscopeError } from '../errors';
+import { RemediationRepository } from '../repositories/RemediationRepository';
+import { AssessmentService } from './AssessmentService';
+import { ChangeService } from './ChangeService';
+import type { JiraClient } from './JiraIntegrationService';
 
 function buildCandidateTasks(
   proposalId: string,

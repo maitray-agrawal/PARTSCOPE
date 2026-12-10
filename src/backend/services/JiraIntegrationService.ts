@@ -1,5 +1,5 @@
 import api, { route } from '@forge/api';
-import { PartscopeError } from '../errors.js';
+import { PartscopeError } from '../errors';
 
 export interface CreateJiraIssueInput {
   projectKey: string;
