@@ -1,11 +1,98 @@
 import { ROVO_GUARDRAILS } from '../shared/constants';
-import type { RovoContextInvestigation } from '../shared/api';
-import type { Assessment, RemediationProposal } from '../shared/types';
+import type {
+  RovoContextInvestigation,
+  RovoDependencyPathView,
+  RovoEvidenceActionResponse,
+  RovoEvidenceRecord,
+  RovoFindingView,
+  RovoRemediationActionResponse,
+  RovoRemediationSummary,
+} from '../shared/api';
+import type {
+  Assessment,
+  Evidence,
+  ImpactFinding,
+  RemediationProposal,
+} from '../shared/types';
 import { AssessmentService } from '../backend/services/AssessmentService';
 import { RemediationService } from '../backend/services/RemediationService';
 
 export interface RovoContextOptions {
   verifiedInSite?: boolean;
+}
+
+function toRovoEvidenceRecord(ev: Evidence): RovoEvidenceRecord {
+  return {
+    evidenceId: ev.id,
+    title: ev.title,
+    sourceReference: ev.sourceReference,
+    sourceType: ev.sourceType,
+    revision: ev.revision,
+    status: ev.status,
+    reviewDate: ev.reviewDate,
+    summary: ev.summary,
+    ...(ev.conflictingWithIds && ev.conflictingWithIds.length > 0
+      ? { conflictingWithIds: ev.conflictingWithIds }
+      : {}),
+  };
+}
+
+function toRovoFindingView(
+  finding: ImpactFinding,
+  evidenceMap: ReadonlyMap<string, Evidence>
+): RovoFindingView {
+  const evidenceReferences = finding.evidenceIds.map((evId) => {
+    const ev = evidenceMap.get(evId);
+    return ev ? `${ev.id}:${ev.sourceReference} (${ev.status})` : `${evId}:MISSING`;
+  });
+
+  return {
+    findingId: finding.id,
+    nodeId: finding.node.id,
+    code: finding.node.code,
+    name: finding.node.name,
+    type: finding.node.type,
+    classification: finding.classification,
+    depth: finding.depth,
+    relationshipPath: finding.relationshipPath,
+    edgeIds: finding.edgeIds,
+    alternatePathCount: finding.alternatePathCount,
+    evidenceIds: finding.evidenceIds,
+    evidenceReferences,
+    evidenceStatus: finding.evidenceStatusSummary,
+  };
+}
+
+function toRovoRemediationSummary(
+  proposal: RemediationProposal | undefined
+): RovoRemediationSummary | null {
+  if (!proposal) return null;
+
+  const createdJiraIssueKeys = proposal.tasks
+    .map((t) => t.jiraIssueKey)
+    .filter((key): key is string => Boolean(key));
+
+  return {
+    proposalId: proposal.id,
+    status: proposal.status,
+    approvalRequired:
+      proposal.status !== 'APPROVED' && proposal.status !== 'CREATED',
+    approvedBy: proposal.approvedBy,
+    approvedAt: proposal.approvedAt,
+    rejectedBy: proposal.rejectedBy,
+    rejectedAt: proposal.rejectedAt,
+    rejectionReason: proposal.rejectionReason,
+    taskCount: proposal.tasks.length,
+    createdJiraIssueKeys,
+    tasks: proposal.tasks.map((t) => ({
+      id: t.id,
+      title: t.title,
+      approvalState: t.approvalState,
+      classification: t.classification,
+      jiraIssueKey: t.jiraIssueKey,
+      jiraIssueUrl: t.jiraIssueUrl,
+    })),
+  };
 }
 
 /**
@@ -24,33 +111,46 @@ export class RovoIntegrationService {
     changeId: string
   ): Promise<RovoContextInvestigation> {
     const assessment = await this.assessmentService.getAssessment(changeId);
+    const proposal = await this.remediationService.getLatestProposal(assessment.changeId);
     const verifiedInSite = Boolean(this.options.verifiedInSite);
 
-    return this.buildInvestigation(assessment, verifiedInSite);
+    return this.buildInvestigation(assessment, proposal, verifiedInSite);
   }
 
-  public async getEvidenceContext(changeId: string, evidenceId?: string) {
+  public async getEvidenceContext(
+    changeId: string,
+    evidenceId?: string
+  ): Promise<RovoEvidenceActionResponse> {
     const result = await this.assessmentService.getEvidence(
       changeId,
       evidenceId ? [evidenceId] : undefined
     );
 
+    const warnings: string[] = [];
+    if (evidenceId && result.evidence.length === 0) {
+      warnings.push(
+        `Evidence ID "${evidenceId}" was not found in persisted assessment evidence for change "${result.changeId}".`
+      );
+    }
+
     return {
       changeId: result.changeId,
+      requestedEvidenceId: evidenceId ?? null,
+      evidenceFound: result.evidence.length > 0,
       evidence: result.evidence,
       gapSummary: result.gapSummary,
+      warnings,
       guardrails: [...ROVO_GUARDRAILS],
     };
   }
 
-  public async getRemediationContext(changeId: string): Promise<{
-    changeId: string;
-    proposal: RemediationProposal | null;
-    guardrails: string[];
-  }> {
+  public async getRemediationContext(
+    changeId: string
+  ): Promise<RovoRemediationActionResponse> {
     const proposal = await this.remediationService.getLatestProposal(changeId);
     return {
       changeId,
+      remediationSummary: toRovoRemediationSummary(proposal),
       proposal: proposal ?? null,
       guardrails: [...ROVO_GUARDRAILS],
     };
@@ -58,37 +158,52 @@ export class RovoIntegrationService {
 
   private buildInvestigation(
     assessment: Assessment,
+    proposal: RemediationProposal | undefined,
     verifiedInSite: boolean
   ): RovoContextInvestigation {
     const { byClassification } = assessment.summaryCounts;
-    const evidenceGaps = assessment.evidence
-      .filter((ev) => ev.status !== 'CURRENT')
-      .map((ev) => ({
-        evidenceId: ev.id,
-        status: ev.status,
-        sourceReference: ev.sourceReference,
-        summary: ev.summary,
-      }));
+    const evidenceMap = new Map<string, Evidence>(
+      assessment.evidence.map((ev) => [ev.id, ev])
+    );
 
-    const relevantProceduresAndSpecs = assessment.findings
-      .filter(
-        (f) =>
-          f.node.type === 'SPECIFICATION' ||
-          f.node.type === 'VALIDATION_PROCEDURE' ||
-          f.node.type === 'QUALITY_INVESTIGATION'
-      )
-      .map((f) => ({
+    const evidenceSources = assessment.evidence.map(toRovoEvidenceRecord);
+    const evidenceGaps = evidenceSources.filter((ev) => ev.status !== 'CURRENT');
+
+    const allFindings = assessment.findings.map((f) =>
+      toRovoFindingView(f, evidenceMap)
+    );
+
+    const affectedVehicleVariants = allFindings.filter(
+      (f) => f.type === 'VEHICLE_VARIANT'
+    );
+    const affectedComponents = allFindings.filter(
+      (f) => f.type === 'COMPONENT'
+    );
+    const relevantProceduresAndSpecs = allFindings.filter(
+      (f) => f.type === 'SPECIFICATION' || f.type === 'VALIDATION_PROCEDURE'
+    );
+    const qualityInvestigations = allFindings.filter(
+      (f) => f.type === 'QUALITY_INVESTIGATION'
+    );
+
+    const dependencyPaths: RovoDependencyPathView[] = assessment.findings.map(
+      (f) => ({
+        findingId: f.id,
         nodeId: f.node.id,
         code: f.node.code,
-        name: f.node.name,
-        type: f.node.type,
         classification: f.classification,
-        evidenceIds: f.evidenceIds,
-      }));
+        depth: f.depth,
+        relationshipPath: f.relationshipPath,
+        edgeIds: f.edgeIds,
+        alternatePathCount: f.alternatePathCount,
+      })
+    );
 
     const summary = [
       `Change ${assessment.changeId}: ${assessment.summaryCounts.totalFindings} affected downstream record(s)`,
-      `(${byClassification.CONFIRMED} CONFIRMED, ${byClassification.POTENTIAL} POTENTIAL, ${byClassification.UNKNOWN} UNKNOWN).`,
+      `(${affectedVehicleVariants.length} vehicle variant(s), ${affectedComponents.length} component(s),`,
+      `${relevantProceduresAndSpecs.length} spec/validation procedure(s), ${qualityInvestigations.length} quality investigation(s));`,
+      `classifications: ${byClassification.CONFIRMED} CONFIRMED, ${byClassification.POTENTIAL} POTENTIAL, ${byClassification.UNKNOWN} UNKNOWN;`,
       `${evidenceGaps.length} evidence gap(s) detected requiring human review.`,
     ].join(' ');
 
@@ -97,14 +212,22 @@ export class RovoIntegrationService {
       verifiedInSite,
       statusMessage: verifiedInSite
         ? 'Rovo agent verified in workspace.'
-        : 'Rovo agent and read-only GET actions are configured in manifest.yml; workspace entitlement/runtime verification is pending live Jira site deployment.',
+        : 'Rovo agent and read-only GET actions are configured in manifest.yml; workspace entitlement/runtime verification is pending live Jira site verification.',
       changeId: assessment.changeId,
       summary,
       confirmedFindingsCount: byClassification.CONFIRMED,
       potentialFindingsCount: byClassification.POTENTIAL,
       unknownFindingsCount: byClassification.UNKNOWN,
-      evidenceGaps,
+      affectedVehicleVariants,
+      affectedComponents,
       relevantProceduresAndSpecs,
+      qualityInvestigations,
+      allFindings,
+      evidenceGaps,
+      evidenceSources,
+      dependencyPaths,
+      assessmentWarnings: [...assessment.warnings],
+      remediationSummary: toRovoRemediationSummary(proposal),
       guardrails: [...ROVO_GUARDRAILS],
     };
   }

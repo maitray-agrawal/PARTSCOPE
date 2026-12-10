@@ -128,6 +128,66 @@ export interface CreateRemediationResponse {
   }>;
 }
 
+export interface RovoFindingView {
+  findingId: string;
+  nodeId: string;
+  code: string;
+  name: string;
+  type: string;
+  classification: string;
+  depth: number;
+  relationshipPath: string[];
+  edgeIds: string[];
+  alternatePathCount: number;
+  evidenceIds: string[];
+  evidenceReferences: string[];
+  evidenceStatus: string;
+}
+
+export interface RovoEvidenceRecord {
+  evidenceId: string;
+  title: string;
+  sourceReference: string;
+  sourceType: string;
+  revision: string;
+  status: string;
+  reviewDate: string | null;
+  summary: string;
+  conflictingWithIds?: string[];
+}
+
+export interface RovoDependencyPathView {
+  findingId: string;
+  nodeId: string;
+  code: string;
+  classification: string;
+  depth: number;
+  relationshipPath: string[];
+  edgeIds: string[];
+  alternatePathCount: number;
+}
+
+export interface RovoRemediationSummary {
+  proposalId: string;
+  status: string;
+  approvalRequired: boolean;
+  approvedBy: string | null;
+  approvedAt: string | null;
+  rejectedBy: string | null;
+  rejectedAt: string | null;
+  rejectionReason: string | null;
+  taskCount: number;
+  createdJiraIssueKeys: string[];
+  tasks: Array<{
+    id: string;
+    title: string;
+    approvalState: string;
+    classification: string;
+    jiraIssueKey: string | null;
+    jiraIssueUrl: string | null;
+  }>;
+}
+
 export interface RovoContextInvestigation {
   available: boolean;
   verifiedInSite: boolean;
@@ -137,20 +197,38 @@ export interface RovoContextInvestigation {
   confirmedFindingsCount: number;
   potentialFindingsCount: number;
   unknownFindingsCount: number;
-  evidenceGaps: Array<{
-    evidenceId: string;
-    status: string;
-    sourceReference: string;
-    summary: string;
-  }>;
-  relevantProceduresAndSpecs: Array<{
-    nodeId: string;
-    code: string;
-    name: string;
-    type: string;
-    classification: string;
-    evidenceIds: string[];
-  }>;
+  affectedVehicleVariants: RovoFindingView[];
+  affectedComponents: RovoFindingView[];
+  relevantProceduresAndSpecs: RovoFindingView[];
+  qualityInvestigations: RovoFindingView[];
+  allFindings: RovoFindingView[];
+  evidenceGaps: RovoEvidenceRecord[];
+  evidenceSources: RovoEvidenceRecord[];
+  dependencyPaths: RovoDependencyPathView[];
+  assessmentWarnings: string[];
+  remediationSummary: RovoRemediationSummary | null;
+  guardrails: string[];
+}
+
+export interface RovoEvidenceActionResponse {
+  changeId: string;
+  requestedEvidenceId: string | null;
+  evidenceFound: boolean;
+  evidence: Evidence[];
+  gapSummary: {
+    current: number;
+    outdated: number;
+    missing: number;
+    conflicting: number;
+  };
+  warnings: string[];
+  guardrails: string[];
+}
+
+export interface RovoRemediationActionResponse {
+  changeId: string;
+  remediationSummary: RovoRemediationSummary | null;
+  proposal: RemediationProposal | null;
   guardrails: string[];
 }
 
