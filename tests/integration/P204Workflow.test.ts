@@ -3,7 +3,10 @@ import { SYNTHETIC_SEED_DATASET } from '../../src/backend/fixtures/syntheticSeed
 import { InMemoryStorageAdapter } from '../../src/backend/repositories/InMemoryStorageAdapter';
 import { RemediationRepository } from '../../src/backend/repositories/RemediationRepository';
 import { createPartscopeContainer } from '../../src/backend/resolvers/partscopeResolver';
-import type { JiraClient } from '../../src/backend/services/JiraIntegrationService';
+import type {
+  JiraClient,
+  JiraIssueMatch,
+} from '../../src/backend/services/JiraIntegrationService';
 import { DependencyDatasetValidator } from '../../src/engine/DependencyDatasetValidator';
 import { ROVO_GUARDRAILS } from '../../src/shared/constants';
 
@@ -18,6 +21,7 @@ function createDeterministicFakeJira(options?: {
 }) {
   let seq = 100;
   const calls: FakeJiraCall[] = [];
+  const store: JiraIssueMatch[] = [];
   const shouldFailOnce = new Set(options?.failSummariesContaining ?? []);
 
   const client: JiraClient = {
@@ -37,15 +41,30 @@ function createDeterministicFakeJira(options?: {
 
       seq += 1;
       const key = `${input.projectKey}-${seq}`;
+      const url = `https://one-atlas-euxm.atlassian.net/browse/${key}`;
+      store.push({
+        id: String(seq),
+        key,
+        summary: input.summary,
+        projectKey: input.projectKey,
+        labels: [...(input.labels ?? [])],
+        url,
+      });
       return {
         id: String(seq),
         key,
-        url: `https://one-atlas-euxm.atlassian.net/browse/${key}`,
+        url,
       };
     },
+    findIssuesByLabel: async (projectKey, label) =>
+      store.filter(
+        (issue) =>
+          issue.projectKey.toUpperCase() === projectKey.toUpperCase() &&
+          issue.labels.includes(label)
+      ),
   };
 
-  return { client, calls };
+  return { client, calls, store };
 }
 
 describe('[integration] P-204 -> P-204B Complete Backend Acceptance Workflow', () => {
@@ -602,5 +621,87 @@ describe('[integration] P-204 -> P-204B Complete Backend Acceptance Workflow', (
 
     const directValidator = new DependencyDatasetValidator();
     expect(directValidator.validate(SYNTHETIC_SEED_DATASET).valid).toBe(true);
+  });
+
+  it('Test 8 — End-to-end KVS persistence crash after Jira creation recovers existing issue on retry without duplicating', async () => {
+    const backingStorage = new InMemoryStorageAdapter();
+    let failNextProposalTransact = false;
+    const faultStorage = {
+      get: <T>(key: string) => backingStorage.get<T>(key),
+      set: <T>(key: string, value: T) => backingStorage.set<T>(key, value),
+      delete: (key: string) => backingStorage.delete(key),
+      queryPrefix: <T>(prefix: string) => backingStorage.queryPrefix<T>(prefix),
+      transact: async (ops: Parameters<InMemoryStorageAdapter['transact']>[0]) => {
+        if (failNextProposalTransact) {
+          failNextProposalTransact = false;
+          throw new Error('Simulated Forge KVS outage after Jira issue creation');
+        }
+        return backingStorage.transact(ops);
+      },
+    };
+
+    const { client, calls, store } = createDeterministicFakeJira();
+    const writer = createPartscopeContainer(faultStorage, client);
+    const change = await writer.changeService.registerChange(
+      {
+        changeReference: 'SCN-E2E-P204-RECOVERY',
+        supplier: 'Apex Interconnects',
+        oldComponentId: 'P-204',
+        proposedComponentId: 'P-204B',
+        summary: 'Crash recovery workflow verification',
+        projectKey: 'PART',
+      },
+      'acct-recovery-1'
+    );
+    await writer.assessmentService.analyzeChange(change.id);
+    const proposal = await writer.remediationService.proposeRemediation({
+      changeId: change.id,
+      targetProjectKey: 'PART',
+    });
+    const firstTaskId = proposal.tasks[0].id;
+    await writer.remediationService.recordDecision(
+      {
+        changeId: change.id,
+        proposalId: proposal.id,
+        decision: 'APPROVE',
+        approvedTaskIds: [firstTaskId],
+      },
+      'acct-recovery-1'
+    );
+
+    failNextProposalTransact = true;
+    await expect(
+      writer.remediationService.createRemediation(
+        {
+          changeId: change.id,
+          proposalId: proposal.id,
+          taskIds: [firstTaskId],
+        },
+        'acct-recovery-1'
+      )
+    ).rejects.toMatchObject({ code: 'STORAGE_ERROR' });
+
+    expect(calls).toHaveLength(1);
+    expect(store).toHaveLength(1);
+    const createdRemoteKey = store[0].key;
+
+    // Fresh container reads un-updated KVS state and reconciles against Jira store
+    const recoveredContainer = createPartscopeContainer(backingStorage, client);
+    const retried = await recoveredContainer.remediationService.createRemediation(
+      {
+        changeId: change.id,
+        proposalId: proposal.id,
+        taskIds: [firstTaskId],
+        idempotencyKey: 'idem-recovery-e2e',
+      },
+      'acct-recovery-1'
+    );
+
+    expect(calls).toHaveLength(1);
+    expect(store).toHaveLength(1);
+    expect(retried.createdIssueKeys).toEqual([]);
+    expect(retried.alreadyCreatedIssueKeys).toEqual([createdRemoteKey]);
+    expect(retried.proposal.status).toBe('CREATED');
+    expect(retried.proposal.tasks[0].jiraIssueKey).toBe(createdRemoteKey);
   });
 });

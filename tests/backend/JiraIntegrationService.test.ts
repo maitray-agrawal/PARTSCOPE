@@ -1,3 +1,4 @@
+import { route } from '@forge/api';
 import { describe, expect, it } from 'vitest';
 import {
   formatJiraLabel,
@@ -192,6 +193,122 @@ describe('JiraIntegrationService', () => {
         description: 'Desc',
         issueType: 'Task',
       })
+    ).rejects.toMatchObject({ code: 'JIRA_API_ERROR' });
+  });
+
+  it('validates inputs, calls POST /rest/api/3/search/jql, filters exact label/project, and handles search failures', async () => {
+    let called = false;
+    const validationSvc = new JiraIntegrationService(async () => {
+      called = true;
+      return jsonResponse(200, { issues: [] });
+    });
+
+    await expect(
+      validationSvc.findIssuesByLabel('bad-key!', 'partscope-task-1')
+    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+    await expect(
+      validationSvc.findIssuesByLabel('ENG', 'bad label" OR project = OTHER')
+    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+    expect(called).toBe(false);
+
+    // Captures JQL endpoint and filters returned issues strictly by project & correlation label
+    let capturedRoute: ReturnType<typeof route> | null = null;
+    let capturedPayload = '';
+    const matchSvc = new JiraIntegrationService(async (path, init) => {
+      capturedRoute = path;
+      capturedPayload = init.body;
+      return jsonResponse(200, {
+        issues: [
+          {
+            id: '1001',
+            key: 'ENG-101',
+            self: 'https://one-atlas-euxm.atlassian.net/rest/api/3/issue/1001',
+            fields: {
+              summary: 'Matched remediation task',
+              labels: ['partscope', 'partscope-task-prop-1-task-1'],
+              project: { key: 'ENG' },
+            },
+          },
+          {
+            id: '1002',
+            key: 'OTHER-99',
+            self: 'https://one-atlas-euxm.atlassian.net/rest/api/3/issue/1002',
+            fields: {
+              summary: 'Wrong project false positive',
+              labels: ['partscope-task-prop-1-task-1'],
+              project: { key: 'OTHER' },
+            },
+          },
+          {
+            id: '1003',
+            key: 'ENG-103',
+            fields: {
+              summary: 'Wrong label prefix',
+              labels: ['partscope-task-prop-1-task-10'],
+              project: { key: 'ENG' },
+            },
+          },
+        ],
+      });
+    });
+
+    const matches = await matchSvc.findIssuesByLabel(
+      'eng',
+      'partscope-task-prop-1-task-1'
+    );
+    expect(capturedRoute).toEqual(route`/rest/api/3/search/jql`);
+    expect(capturedRoute).not.toEqual(route`/rest/api/3/search`);
+    const parsedReq = JSON.parse(capturedPayload) as {
+      jql: string;
+      maxResults: number;
+      fields: string[];
+    };
+    expect(parsedReq.jql).toBe(
+      'project = "ENG" AND labels = "partscope-task-prop-1-task-1"'
+    );
+    expect(parsedReq.maxResults).toBe(10);
+    expect(parsedReq.fields).toEqual(['summary', 'labels', 'project']);
+    expect(matches).toEqual([
+      {
+        id: '1001',
+        key: 'ENG-101',
+        summary: 'Matched remediation task',
+        projectKey: 'ENG',
+        labels: ['partscope', 'partscope-task-prop-1-task-1'],
+        url: 'https://one-atlas-euxm.atlassian.net/browse/ENG-101',
+      },
+    ]);
+
+    // Permission error (401/403)
+    for (const status of [401, 403]) {
+      const deniedSvc = new JiraIntegrationService(async () =>
+        jsonResponse(status, { errorMessages: ['Forbidden'] }, false)
+      );
+      await expect(
+        deniedSvc.findIssuesByLabel('ENG', 'partscope-task-t1')
+      ).rejects.toMatchObject({ code: 'PERMISSION_DENIED', details: { status } });
+    }
+
+    // 500, network failure, and malformed payload -> JIRA_API_ERROR
+    const serverErrSvc = new JiraIntegrationService(async () =>
+      jsonResponse(500, { errorMessages: ['Internal error'] }, false)
+    );
+    await expect(
+      serverErrSvc.findIssuesByLabel('ENG', 'partscope-task-t1')
+    ).rejects.toMatchObject({ code: 'JIRA_API_ERROR' });
+
+    const netErrSvc = new JiraIntegrationService(async () => {
+      throw new Error('ETIMEDOUT');
+    });
+    await expect(
+      netErrSvc.findIssuesByLabel('ENG', 'partscope-task-t1')
+    ).rejects.toMatchObject({ code: 'JIRA_API_ERROR' });
+
+    const malformedSvc = new JiraIntegrationService(async () =>
+      jsonResponse(200, { notIssues: [] })
+    );
+    await expect(
+      malformedSvc.findIssuesByLabel('ENG', 'partscope-task-t1')
     ).rejects.toMatchObject({ code: 'JIRA_API_ERROR' });
   });
 });

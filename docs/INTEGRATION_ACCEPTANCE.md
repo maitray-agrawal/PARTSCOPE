@@ -46,6 +46,20 @@ The deterministic integration acceptance suite in `tests/integration/P204Workflo
 - **Test 5:** Selective task approval (`APPROVED` vs `REJECTED` subset), blocking alternate caller (`PERMISSION_DENIED`), Jira issue creation under approver identity, persisted Jira issue keys, and Rovo sanitized state.
 - **Test 6:** Idempotent replay (zero duplicate Jira calls), immediate mid-batch persistence on partial Jira failure (`PARTIALLY_CREATED`), safe retry recovery of failed tasks, and `CONFLICT` on mismatched `idempotencyKey` task sets.
 - **Test 7:** Full persistence verification across separate container instances sharing the same `StorageAdapter` and `RemediationRepository`.
+- **Test 8:** Crash-recovery reconciliation after simulated Forge KVS write outage following Jira creation (`PART` issue key recovered by `partscope-task-<taskId>` without calling `createIssue` a second time).
+
+## 6. Jira Side-Effect Reconciliation & Recovery Contract
+
+`RemediationService.createRemediation` implements duplicate-resistant retry reconciliation across Jira Cloud and Forge KVS:
+
+- **Correlation Label:** Every Jira issue created by PARTSCOPE includes `partscope`, `partscope-change-<changeId>`, `partscope-prop-<proposalId>`, and `partscope-task-<taskId>` (via `formatJiraLabel`).
+- **Pre-Creation Search Endpoint:** `JiraIntegrationService.findIssuesByLabel(projectKey, label)` queries `POST /rest/api/3/search/jql` (`maxResults: 10`, fields `['summary', 'labels', 'project']`), validates inputs against JQL injection, verifies exact `project.key` + `labels` membership, maps `401`/`403` to `PERMISSION_DENIED`, and maps malformed/network failures to `JIRA_API_ERROR`.
+- **Reconciliation Policy per Task:**
+  - `0` matches: calls `createIssue` normally, then persists KVS state separately from Jira error handling (`STORAGE_ERROR` surfaces `jiraIssueKey` in details if KVS fails after HTTP `201`).
+  - `1` match: recovers `key` and browse URL into `CREATED`, skips `createIssue`, persists immediately, and returns the key in `alreadyCreatedIssueKeys`.
+  - `> 1` matches: fails closed with `CONFLICT` listing duplicate keys; never selects an arbitrary issue and preserves prior persisted task keys.
+  - Search error: fails closed without calling `createIssue`.
+- **Honest Limitations:** This provides duplicate-resistant at-least-once retry recovery rather than guaranteed distributed exactly-once semantics. Concurrent Forge invocations without custom-entity compare-and-set locks, or retries executed while Jira JQL indexing lags behind a newly committed `POST /rest/api/3/issue` timeout, remain exposed to rare duplicate-creation races (detected and blocked as `CONFLICT` once indexed).
 
 ## 4. Test Categorization & Execution Commands
 

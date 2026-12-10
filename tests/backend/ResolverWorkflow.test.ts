@@ -13,6 +13,7 @@ const mockJira: JiraClient = {
     key: `${input.projectKey}-9001`,
     url: `https://example.atlassian.net/browse/${input.projectKey}-9001`,
   }),
+  findIssuesByLabel: async () => [],
 };
 
 describe('Forge Resolver End-to-End Workflow & Security', () => {
@@ -198,6 +199,7 @@ describe('Forge Resolver End-to-End Workflow & Security', () => {
           url: `https://example.atlassian.net/browse/${input.projectKey}-${jiraCallCount}`,
         };
       },
+      findIssuesByLabel: async () => [],
     };
 
     const container = createPartscopeContainer(storage, trackingJira);

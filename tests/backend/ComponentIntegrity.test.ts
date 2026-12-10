@@ -10,6 +10,7 @@ const unusedJira: JiraClient = {
   createIssue: async () => {
     throw new Error('Jira should not be invoked during component integrity tests.');
   },
+  findIssuesByLabel: async () => [],
 };
 
 describe('Engineering Component Integrity (ChangeService, ComponentService, AssessmentService)', () => {

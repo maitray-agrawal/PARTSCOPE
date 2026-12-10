@@ -2,16 +2,70 @@ import { describe, expect, it } from 'vitest';
 import { PartscopeError } from '../../src/backend/errors';
 import { InMemoryStorageAdapter } from '../../src/backend/repositories/InMemoryStorageAdapter';
 import { createPartscopeContainer } from '../../src/backend/resolvers/partscopeResolver';
-import type {
-  CreatedJiraIssue,
-  CreateJiraIssueInput,
-  JiraClient,
+import {
+  formatJiraLabel,
+  type CreatedJiraIssue,
+  type CreateJiraIssueInput,
+  type JiraClient,
+  type JiraIssueMatch,
 } from '../../src/backend/services/JiraIntegrationService';
 
 class StubJiraClient implements JiraClient {
   public calls: CreateJiraIssueInput[] = [];
+  public searchCalls: Array<{ projectKey: string; label: string }> = [];
+  public createdStore: JiraIssueMatch[] = [];
   private counter = 100;
-  public behavior: 'ok' | 'permission_error' | 'api_error' | 'fail_second' = 'ok';
+  public behavior:
+    | 'ok'
+    | 'permission_error'
+    | 'api_error'
+    | 'fail_second'
+    | 'timeout_after_create' = 'ok';
+  public searchBehavior:
+    | 'ok'
+    | 'permission_error'
+    | 'api_error'
+    | 'force_multiple_matches' = 'ok';
+
+  public async findIssuesByLabel(
+    projectKey: string,
+    label: string
+  ): Promise<JiraIssueMatch[]> {
+    this.searchCalls.push({ projectKey, label });
+
+    if (this.searchBehavior === 'permission_error') {
+      throw new PartscopeError('PERMISSION_DENIED', 'Jira search returned 403 Forbidden.');
+    }
+    if (this.searchBehavior === 'api_error') {
+      throw new PartscopeError('JIRA_API_ERROR', 'Jira search returned 503 Unavailable.');
+    }
+    if (this.searchBehavior === 'force_multiple_matches') {
+      return [
+        {
+          id: '901',
+          key: `${projectKey}-901`,
+          summary: 'Duplicate 1',
+          projectKey,
+          labels: ['partscope', label],
+          url: `https://example.atlassian.net/browse/${projectKey}-901`,
+        },
+        {
+          id: '902',
+          key: `${projectKey}-902`,
+          summary: 'Duplicate 2',
+          projectKey,
+          labels: ['partscope', label],
+          url: `https://example.atlassian.net/browse/${projectKey}-902`,
+        },
+      ];
+    }
+
+    return this.createdStore.filter(
+      (issue) =>
+        issue.projectKey.toUpperCase() === projectKey.toUpperCase() &&
+        issue.labels.includes(label)
+    );
+  }
 
   public async createIssue(input: CreateJiraIssueInput): Promise<CreatedJiraIssue> {
     this.calls.push(input);
@@ -29,10 +83,27 @@ class StubJiraClient implements JiraClient {
 
     this.counter += 1;
     const key = `${input.projectKey}-${this.counter}`;
+    const url = `https://example.atlassian.net/browse/${key}`;
+    this.createdStore.push({
+      id: String(this.counter),
+      key,
+      summary: input.summary,
+      projectKey: input.projectKey,
+      labels: [...(input.labels ?? [])],
+      url,
+    });
+
+    if (this.behavior === 'timeout_after_create') {
+      throw new PartscopeError(
+        'JIRA_API_ERROR',
+        'Network timeout after Jira accepted issue creation.'
+      );
+    }
+
     return {
       id: String(this.counter),
       key,
-      url: `https://example.atlassian.net/browse/${key}`,
+      url,
     };
   }
 }
@@ -451,5 +522,186 @@ describe('RemediationService', () => {
         'reviewer-1'
       )
     ).rejects.toMatchObject({ code: 'CONFLICT' });
+  });
+
+  it('recovers single existing Jira issue by label without duplicating and fails safely on multiple matches or lookup failures', async () => {
+    const jira = new StubJiraClient();
+    const { container, change } = await setupAnalyzedChange(jira);
+    const proposal = await container.remediationService.proposeRemediation({
+      changeId: change.id,
+      targetProjectKey: 'ENG',
+    });
+
+    const firstTask = proposal.tasks[0];
+    const secondTask = proposal.tasks[1];
+    await container.remediationService.recordDecision(
+      {
+        changeId: change.id,
+        proposalId: proposal.id,
+        decision: 'APPROVE',
+        approvedTaskIds: [firstTask.id, secondTask.id],
+      },
+      'reviewer-1'
+    );
+
+    // Search permission failure (403) fails closed without calling createIssue
+    jira.searchBehavior = 'permission_error';
+    await expect(
+      container.remediationService.createRemediation(
+        { changeId: change.id, proposalId: proposal.id, taskIds: [firstTask.id] },
+        'reviewer-1'
+      )
+    ).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+    expect(jira.calls).toHaveLength(0);
+
+    // Search transient error fails closed without calling createIssue
+    jira.searchBehavior = 'api_error';
+    await expect(
+      container.remediationService.createRemediation(
+        { changeId: change.id, proposalId: proposal.id, taskIds: [firstTask.id] },
+        'reviewer-1'
+      )
+    ).rejects.toMatchObject({ code: 'JIRA_API_ERROR' });
+    expect(jira.calls).toHaveLength(0);
+
+    // Pre-existing remote issue matching first task label recovers cleanly without createIssue
+    jira.searchBehavior = 'ok';
+    const firstLabel = formatJiraLabel(`partscope-task-${firstTask.id}`);
+    jira.createdStore.push({
+      id: '777',
+      key: 'ENG-777',
+      summary: firstTask.title,
+      projectKey: 'ENG',
+      labels: ['partscope', firstLabel],
+      url: 'https://example.atlassian.net/browse/ENG-777',
+    });
+
+    const singleRecovered = await container.remediationService.createRemediation(
+      { changeId: change.id, proposalId: proposal.id, taskIds: [firstTask.id] },
+      'reviewer-1'
+    );
+    expect(jira.calls).toHaveLength(0);
+    expect(singleRecovered.createdIssueKeys).toEqual([]);
+    expect(singleRecovered.alreadyCreatedIssueKeys).toEqual(['ENG-777']);
+    expect(singleRecovered.proposal.tasks[0].jiraIssueKey).toBe('ENG-777');
+    expect(singleRecovered.proposal.tasks[0].approvalState).toBe('CREATED');
+
+    // Multiple matching issues for second task -> CONFLICT, no arbitrary choice, no createIssue, preserves ENG-777
+    jira.searchBehavior = 'force_multiple_matches';
+    await expect(
+      container.remediationService.createRemediation(
+        { changeId: change.id, proposalId: proposal.id, taskIds: [secondTask.id] },
+        'reviewer-1'
+      )
+    ).rejects.toMatchObject({ code: 'CONFLICT' });
+    expect(jira.calls).toHaveLength(0);
+
+    // Partial batch where first task is ALREADY created in KVS and second hits multiple matches still preserves first
+    const reloaded = await container.remediationService.getLatestProposal(change.id);
+    expect(reloaded?.tasks[0].jiraIssueKey).toBe('ENG-777');
+    expect(reloaded?.tasks[1].approvalState).toBe('FAILED');
+  });
+
+  it('reconciles Jira issue after KVS persistence outage or network timeout after external creation', async () => {
+    const jira = new StubJiraClient();
+    const backingStorage = new InMemoryStorageAdapter();
+    let failTransactAfterJira = false;
+
+    const faultStorage = {
+      get: <T>(key: string) => backingStorage.get<T>(key),
+      set: <T>(key: string, value: T) => backingStorage.set<T>(key, value),
+      delete: (key: string) => backingStorage.delete(key),
+      queryPrefix: <T>(prefix: string) => backingStorage.queryPrefix<T>(prefix),
+      transact: async (ops: Parameters<InMemoryStorageAdapter['transact']>[0]) => {
+        if (failTransactAfterJira) {
+          failTransactAfterJira = false;
+          throw new Error('Simulated KVS write failure after Jira HTTP 201');
+        }
+        return backingStorage.transact(ops);
+      },
+    };
+
+    const container = createPartscopeContainer(faultStorage, jira);
+    const change = await container.changeService.registerChange(
+      {
+        changeReference: 'SCN-KVS-CRASH-1',
+        supplier: 'Apex',
+        oldComponentId: 'P-204',
+        proposedComponentId: 'P-204B',
+        summary: 'Test KVS write crash recovery',
+        projectKey: 'ENG',
+      },
+      'reviewer-1'
+    );
+    await container.assessmentService.analyzeChange(change.id);
+    const proposal = await container.remediationService.proposeRemediation({
+      changeId: change.id,
+      targetProjectKey: 'ENG',
+    });
+    const t0 = proposal.tasks[0].id;
+    const t1 = proposal.tasks[1].id;
+    await container.remediationService.recordDecision(
+      {
+        changeId: change.id,
+        proposalId: proposal.id,
+        decision: 'APPROVE',
+        approvedTaskIds: [t0, t1],
+      },
+      'reviewer-1'
+    );
+
+    // Scenario A: Jira returns 201 (ENG-101 stored remotely), then KVS write throws STORAGE_ERROR
+    failTransactAfterJira = true;
+    await expect(
+      container.remediationService.createRemediation(
+        { changeId: change.id, proposalId: proposal.id, taskIds: [t0] },
+        'reviewer-1'
+      )
+    ).rejects.toMatchObject({
+      code: 'STORAGE_ERROR',
+      details: { jiraIssueKey: 'ENG-101', taskId: t0 },
+    });
+    expect(jira.calls).toHaveLength(1);
+    expect(jira.createdStore).toHaveLength(1);
+
+    // Storage still lacks ENG-101; retry reconciles from Jira store without creating duplicate
+    const recoveredFromKvsCrash = await container.remediationService.createRemediation(
+      { changeId: change.id, proposalId: proposal.id, taskIds: [t0] },
+      'reviewer-1'
+    );
+    expect(jira.calls).toHaveLength(1);
+    expect(jira.createdStore).toHaveLength(1);
+    expect(recoveredFromKvsCrash.createdIssueKeys).toEqual([]);
+    expect(recoveredFromKvsCrash.alreadyCreatedIssueKeys).toEqual(['ENG-101']);
+    expect(recoveredFromKvsCrash.proposal.tasks[0].jiraIssueKey).toBe('ENG-101');
+
+    // Scenario B: Network timeout occurs on task 2 AFTER fake Jira committed ENG-102
+    jira.behavior = 'timeout_after_create';
+    await expect(
+      container.remediationService.createRemediation(
+        { changeId: change.id, proposalId: proposal.id, taskIds: [t1] },
+        'reviewer-1'
+      )
+    ).rejects.toMatchObject({ code: 'JIRA_API_ERROR' });
+    expect(jira.calls).toHaveLength(2);
+    expect(jira.createdStore).toHaveLength(2);
+
+    // Retry reconciles ENG-102 instead of creating ENG-103
+    jira.behavior = 'ok';
+    const recoveredFromTimeout = await container.remediationService.createRemediation(
+      { changeId: change.id, proposalId: proposal.id, taskIds: [t0, t1] },
+      'reviewer-1'
+    );
+    expect(jira.calls).toHaveLength(2);
+    expect(jira.createdStore).toHaveLength(2);
+    expect(recoveredFromTimeout.createdIssueKeys).toEqual([]);
+    expect(recoveredFromTimeout.alreadyCreatedIssueKeys).toEqual([
+      'ENG-101',
+      'ENG-102',
+    ]);
+    expect(recoveredFromTimeout.proposal.status).toBe('CREATED');
+
+    const finalChange = await container.changeService.getChange(change.id);
+    expect(finalChange.status).toBe('REMEDIATION_CREATED');
   });
 });

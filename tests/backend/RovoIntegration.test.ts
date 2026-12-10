@@ -19,6 +19,7 @@ const unusedJira: JiraClient = {
   createIssue: async () => {
     throw new Error('Rovo actions must never create Jira issues.');
   },
+  findIssuesByLabel: async () => [],
 };
 
 async function seedAnalyzedChange(jiraClient: JiraClient = unusedJira) {
@@ -107,6 +108,7 @@ describe('Rovo Read-Only Integration & Privacy', () => {
         key: `${input.projectKey}-501`,
         url: `https://one-atlas-euxm.atlassian.net/browse/${input.projectKey}-501`,
       }),
+      findIssuesByLabel: async () => [],
     };
     const { container, change } = await seedAnalyzedChange(jiraClient);
     const proposal = await container.remediationService.proposeRemediation({

@@ -16,8 +16,18 @@ export interface CreatedJiraIssue {
   url: string | null;
 }
 
+export interface JiraIssueMatch {
+  id: string;
+  key: string;
+  summary?: string;
+  projectKey: string;
+  labels: string[];
+  url?: string | null;
+}
+
 export interface JiraClient {
   createIssue(input: CreateJiraIssueInput): Promise<CreatedJiraIssue>;
+  findIssuesByLabel(projectKey: string, label: string): Promise<JiraIssueMatch[]>;
 }
 
 export interface JiraHttpResponse {
@@ -37,10 +47,12 @@ export type JiraRequestExecutor = (
 ) => Promise<JiraHttpResponse>;
 
 const PROJECT_KEY_REGEX = /^[A-Z][A-Z0-9_]{0,19}$/;
+const CORRELATION_LABEL_REGEX = /^[a-z0-9][a-z0-9_-]{0,254}$/;
 const ALLOWED_ISSUE_TYPES = new Set(['Task', 'Bug', 'Story']);
 const MAX_SUMMARY_LENGTH = 255;
 const MAX_DESCRIPTION_LENGTH = 30000;
 const MAX_ERROR_SNIPPET_LENGTH = 500;
+const SEARCH_MAX_RESULTS = 10;
 
 export function formatJiraLabel(raw: string): string {
   return raw
@@ -76,6 +88,44 @@ function sanitizeResponseSnippet(text: string): string {
   return text.replace(/\s+/g, ' ').trim().slice(0, MAX_ERROR_SNIPPET_LENGTH);
 }
 
+function deriveBrowseUrl(selfUrl: unknown, issueKey: string): string | null {
+  if (typeof selfUrl !== 'string' || !selfUrl.trim()) {
+    return null;
+  }
+  try {
+    const origin = new URL(selfUrl).origin;
+    if (origin && origin !== 'null') {
+      return `${origin}/browse/${issueKey}`;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function validateProjectKey(rawProjectKey: unknown): string {
+  const projectKey =
+    typeof rawProjectKey === 'string' ? rawProjectKey.trim().toUpperCase() : '';
+  if (!PROJECT_KEY_REGEX.test(projectKey)) {
+    throw new PartscopeError(
+      'VALIDATION_ERROR',
+      `Invalid Jira projectKey "${projectKey}". Expected 1-20 uppercase alphanumeric/underscore characters starting with A-Z.`
+    );
+  }
+  return projectKey;
+}
+
+function validateCorrelationLabel(rawLabel: unknown): string {
+  const trimmed = typeof rawLabel === 'string' ? rawLabel.trim() : '';
+  if (!trimmed || !CORRELATION_LABEL_REGEX.test(trimmed)) {
+    throw new PartscopeError(
+      'VALIDATION_ERROR',
+      `Invalid Jira correlation label "${trimmed}". Expected 1-255 lowercase alphanumeric, hyphen, or underscore characters.`
+    );
+  }
+  return trimmed;
+}
+
 /**
  * Production Jira integration using @forge/api `api.asUser().requestJira()`.
  */
@@ -91,19 +141,11 @@ export class JiraIntegrationService implements JiraClient {
   public async createIssue(
     input: CreateJiraIssueInput
   ): Promise<CreatedJiraIssue> {
-    const projectKey =
-      typeof input?.projectKey === 'string' ? input.projectKey.trim().toUpperCase() : '';
+    const projectKey = validateProjectKey(input?.projectKey);
     const summary = typeof input?.summary === 'string' ? input.summary.trim() : '';
     const description =
       typeof input?.description === 'string' ? input.description.trim() : '';
     const issueType = input?.issueType;
-
-    if (!PROJECT_KEY_REGEX.test(projectKey)) {
-      throw new PartscopeError(
-        'VALIDATION_ERROR',
-        `Invalid Jira projectKey "${projectKey}". Expected 1-20 uppercase alphanumeric/underscore characters starting with A-Z.`
-      );
-    }
 
     if (!ALLOWED_ISSUE_TYPES.has(issueType)) {
       throw new PartscopeError(
@@ -213,22 +255,167 @@ export class JiraIntegrationService implements JiraClient {
       );
     }
 
-    let browseUrl: string | null = null;
-    if (typeof data.self === 'string' && data.self.trim()) {
-      try {
-        const origin = new URL(data.self).origin;
-        if (origin && origin !== 'null') {
-          browseUrl = `${origin}/browse/${data.key}`;
-        }
-      } catch {
-        browseUrl = null;
-      }
-    }
+    const browseUrl = deriveBrowseUrl(data.self, data.key);
 
     return {
       id: data.id,
       key: data.key,
       url: browseUrl,
     };
+  }
+
+  /**
+   * Searches Jira Cloud via POST /rest/api/3/search/jql for existing issues
+   * scoped to an exact project key and PARTSCOPE correlation label.
+   */
+  public async findIssuesByLabel(
+    projectKey: string,
+    label: string
+  ): Promise<JiraIssueMatch[]> {
+    const validatedProjectKey = validateProjectKey(projectKey);
+    const validatedLabel = validateCorrelationLabel(label);
+
+    const payload = {
+      jql: `project = "${validatedProjectKey}" AND labels = "${validatedLabel}"`,
+      maxResults: SEARCH_MAX_RESULTS,
+      fields: ['summary', 'labels', 'project'],
+    };
+
+    let response: JiraHttpResponse;
+    try {
+      response = await this.executeRequest(route`/rest/api/3/search/jql`, {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+      });
+    } catch (error) {
+      throw new PartscopeError(
+        'JIRA_API_ERROR',
+        'Network or runtime failure searching Jira REST API.',
+        { cause: error instanceof Error ? error.message : String(error) }
+      );
+    }
+
+    if (!response.ok) {
+      let bodySnippet = '';
+      try {
+        bodySnippet = sanitizeResponseSnippet(await response.text());
+      } catch {
+        bodySnippet = '';
+      }
+
+      if (response.status === 401 || response.status === 403) {
+        throw new PartscopeError(
+          'PERMISSION_DENIED',
+          `Jira rejected correlation search with HTTP ${response.status}. Verify user permissions and read:jira-work scope.`,
+          {
+            status: response.status,
+            ...(bodySnippet ? { responseSnippet: bodySnippet } : {}),
+          }
+        );
+      }
+
+      throw new PartscopeError(
+        'JIRA_API_ERROR',
+        `Jira correlation search failed with HTTP ${response.status}.`,
+        {
+          status: response.status,
+          ...(bodySnippet ? { responseSnippet: bodySnippet } : {}),
+        }
+      );
+    }
+
+    let parsed: unknown;
+    try {
+      parsed = await response.json();
+    } catch {
+      throw new PartscopeError(
+        'JIRA_API_ERROR',
+        'Jira search API returned a non-JSON or malformed response body.'
+      );
+    }
+
+    if (!parsed || typeof parsed !== 'object' || !Array.isArray((parsed as { issues?: unknown }).issues)) {
+      throw new PartscopeError(
+        'JIRA_API_ERROR',
+        'Jira search API returned a malformed payload without an issues array.'
+      );
+    }
+
+    const rawIssues = (parsed as { issues: unknown[] }).issues;
+    const verifiedMatches: JiraIssueMatch[] = [];
+
+    for (const rawEntry of rawIssues) {
+      if (!rawEntry || typeof rawEntry !== 'object' || Array.isArray(rawEntry)) {
+        throw new PartscopeError(
+          'JIRA_API_ERROR',
+          'Jira search API returned a malformed issue entry.'
+        );
+      }
+
+      const entry = rawEntry as {
+        id?: unknown;
+        key?: unknown;
+        self?: unknown;
+        fields?: unknown;
+      };
+      const id = typeof entry.id === 'string' ? entry.id.trim() : '';
+      const key = typeof entry.key === 'string' ? entry.key.trim() : '';
+      const fields =
+        entry.fields && typeof entry.fields === 'object' && !Array.isArray(entry.fields)
+          ? (entry.fields as { summary?: unknown; labels?: unknown; project?: unknown })
+          : null;
+
+      if (!id || !key || !fields || !Array.isArray(fields.labels)) {
+        throw new PartscopeError(
+          'JIRA_API_ERROR',
+          'Jira search API returned an incomplete issue entry missing id, key, or fields.labels.'
+        );
+      }
+
+      const projectObj =
+        fields.project && typeof fields.project === 'object' && !Array.isArray(fields.project)
+          ? (fields.project as { key?: unknown })
+          : null;
+      const entryProjectKey =
+        projectObj && typeof projectObj.key === 'string'
+          ? projectObj.key.trim().toUpperCase()
+          : '';
+      if (!entryProjectKey) {
+        throw new PartscopeError(
+          'JIRA_API_ERROR',
+          `Jira search API returned issue "${key}" without fields.project.key.`
+        );
+      }
+
+      const labels: string[] = [];
+      for (const lbl of fields.labels) {
+        if (typeof lbl !== 'string') {
+          throw new PartscopeError(
+            'JIRA_API_ERROR',
+            `Jira search API returned a non-string label on issue "${key}".`
+          );
+        }
+        labels.push(lbl);
+      }
+
+      if (entryProjectKey !== validatedProjectKey || !labels.includes(validatedLabel)) {
+        continue;
+      }
+
+      verifiedMatches.push({
+        id,
+        key,
+        ...(typeof fields.summary === 'string' ? { summary: fields.summary } : {}),
+        projectKey: entryProjectKey,
+        labels,
+        url: deriveBrowseUrl(entry.self, key),
+      });
+    }
+
+    return verifiedMatches;
   }
 }

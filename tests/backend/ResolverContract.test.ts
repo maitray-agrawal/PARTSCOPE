@@ -11,6 +11,7 @@ const unusedJira: JiraClient = {
   createIssue: async () => {
     throw new Error('Jira should not be invoked in contract tests.');
   },
+  findIssuesByLabel: async () => [],
 };
 
 describe('Frontend/Backend Resolver Contracts & Health Diagnostics', () => {

@@ -16,7 +16,12 @@ import { PartscopeError } from '../errors';
 import { RemediationRepository } from '../repositories/RemediationRepository';
 import { AssessmentService } from './AssessmentService';
 import { ChangeService } from './ChangeService';
-import { formatJiraLabel, type JiraClient } from './JiraIntegrationService';
+import {
+  formatJiraLabel,
+  type CreatedJiraIssue,
+  type JiraClient,
+  type JiraIssueMatch,
+} from './JiraIntegrationService';
 
 const MAX_ID_LENGTH = 128;
 const MAX_REASON_LENGTH = 1000;
@@ -680,6 +685,7 @@ export class RemediationService {
     const createdIssueKeys: string[] = [];
     const alreadyCreatedIssueKeys: string[] = [];
     const failedTasks: CreateRemediationResponse['failedTasks'] = [];
+    let recoveredCount = 0;
 
     const nextTasks = [...proposal.tasks];
     let currentProposal: RemediationProposal = proposal;
@@ -693,8 +699,95 @@ export class RemediationService {
         continue;
       }
 
+      const taskCorrelationLabel = formatJiraLabel(`partscope-task-${task.id}`);
+
+      // Step A: Reconcile against Jira before attempting creation to recover orphaned side effects
+      let matches: JiraIssueMatch[];
       try {
-        const created = await this.jiraClient.createIssue({
+        const rawMatches = await this.jiraClient.findIssuesByLabel(
+          task.targetProjectKey,
+          taskCorrelationLabel
+        );
+        matches = rawMatches.filter(
+          (m) =>
+            m.projectKey.toUpperCase() === task.targetProjectKey.toUpperCase() &&
+            m.labels.includes(taskCorrelationLabel)
+        );
+      } catch (lookupErr) {
+        const code =
+          lookupErr instanceof PartscopeError
+            ? lookupErr.code
+            : ('JIRA_API_ERROR' as const);
+        const message =
+          lookupErr instanceof Error
+            ? `Reconciliation lookup failed before Jira creation: ${lookupErr.message}`
+            : 'Reconciliation lookup failed before Jira creation.';
+        failedTasks.push({ taskId: task.id, code, message });
+        nextTasks[idx] = {
+          ...task,
+          approvalState: 'FAILED',
+          lastError: message,
+        };
+        currentProposal = {
+          ...currentProposal,
+          status: computeProposalBatchStatus(nextTasks, true),
+          updatedAt: new Date().toISOString(),
+          tasks: [...nextTasks],
+        };
+        await this.remediationRepo.save(currentProposal);
+        continue;
+      }
+
+      if (matches.length > 1) {
+        const duplicateKeys = matches.map((m) => m.key);
+        const message = `Duplicate Jira issues (${duplicateKeys.join(', ')}) already carry correlation label "${taskCorrelationLabel}" in project "${task.targetProjectKey}". Manual reconciliation is required before retry.`;
+        failedTasks.push({ taskId: task.id, code: 'CONFLICT', message });
+        nextTasks[idx] = {
+          ...task,
+          approvalState: 'FAILED',
+          lastError: message,
+        };
+        currentProposal = {
+          ...currentProposal,
+          status: computeProposalBatchStatus(nextTasks, true),
+          updatedAt: new Date().toISOString(),
+          tasks: [...nextTasks],
+        };
+        await this.remediationRepo.save(currentProposal);
+        continue;
+      }
+
+      if (matches.length === 1) {
+        const recovered = matches[0];
+        nextTasks[idx] = {
+          ...task,
+          approvalState: 'CREATED',
+          jiraIssueKey: recovered.key,
+          jiraIssueUrl: recovered.url ?? null,
+          lastError: null,
+        };
+        currentProposal = {
+          ...currentProposal,
+          status: computeProposalBatchStatus(nextTasks, failedTasks.length > 0),
+          updatedAt: new Date().toISOString(),
+          tasks: [...nextTasks],
+        };
+        await this.persistPostJiraState(
+          currentProposal,
+          task.id,
+          recovered.key,
+          taskCorrelationLabel,
+          'reconciled'
+        );
+        alreadyCreatedIssueKeys.push(recovered.key);
+        recoveredCount += 1;
+        continue;
+      }
+
+      // Step B: No existing Jira issue found — call Jira issue creation
+      let created: CreatedJiraIssue;
+      try {
+        created = await this.jiraClient.createIssue({
           projectKey: task.targetProjectKey,
           summary: task.title,
           description: task.description,
@@ -704,26 +797,9 @@ export class RemediationService {
             'partscope',
             formatJiraLabel(`partscope-change-${proposal.changeId}`),
             formatJiraLabel(`partscope-prop-${proposal.id}`),
-            formatJiraLabel(`partscope-task-${task.id}`),
+            taskCorrelationLabel,
           ],
         });
-
-        createdIssueKeys.push(created.key);
-        nextTasks[idx] = {
-          ...task,
-          approvalState: 'CREATED',
-          jiraIssueKey: created.key,
-          jiraIssueUrl: created.url,
-          lastError: null,
-        };
-
-        currentProposal = {
-          ...currentProposal,
-          status: computeProposalBatchStatus(nextTasks, failedTasks.length > 0),
-          updatedAt: new Date().toISOString(),
-          tasks: [...nextTasks],
-        };
-        await this.remediationRepo.save(currentProposal);
       } catch (err) {
         const code =
           err instanceof PartscopeError ? err.code : ('JIRA_API_ERROR' as const);
@@ -743,7 +819,31 @@ export class RemediationService {
           tasks: [...nextTasks],
         };
         await this.remediationRepo.save(currentProposal);
+        continue;
       }
+
+      // Step C: Persist returned Jira key separately from Jira creation errors
+      nextTasks[idx] = {
+        ...task,
+        approvalState: 'CREATED',
+        jiraIssueKey: created.key,
+        jiraIssueUrl: created.url,
+        lastError: null,
+      };
+      currentProposal = {
+        ...currentProposal,
+        status: computeProposalBatchStatus(nextTasks, failedTasks.length > 0),
+        updatedAt: new Date().toISOString(),
+        tasks: [...nextTasks],
+      };
+      await this.persistPostJiraState(
+        currentProposal,
+        task.id,
+        created.key,
+        taskCorrelationLabel,
+        'created'
+      );
+      createdIssueKeys.push(created.key);
     }
 
     const finalStatus = computeProposalBatchStatus(nextTasks, failedTasks.length > 0);
@@ -783,7 +883,11 @@ export class RemediationService {
       await this.changeService.updateStatus(proposal.changeId, 'REMEDIATION_CREATED');
     }
 
-    if (failedTasks.length > 0 && createdIssueKeys.length === 0) {
+    if (
+      failedTasks.length > 0 &&
+      createdIssueKeys.length === 0 &&
+      recoveredCount === 0
+    ) {
       const firstError = failedTasks[0];
       throw new PartscopeError(firstError.code, firstError.message, {
         failedTasks,
@@ -797,5 +901,30 @@ export class RemediationService {
       alreadyCreatedIssueKeys,
       failedTasks,
     };
+  }
+
+  private async persistPostJiraState(
+    proposal: RemediationProposal,
+    taskId: string,
+    jiraIssueKey: string,
+    correlationLabel: string,
+    origin: 'created' | 'reconciled'
+  ): Promise<void> {
+    try {
+      await this.remediationRepo.save(proposal);
+    } catch (storageErr) {
+      throw new PartscopeError(
+        'STORAGE_ERROR',
+        `Jira issue ${jiraIssueKey} was ${origin} for task "${taskId}", but persisting it to Forge KVS failed. Retry createRemediation to reconcile from Jira without creating a duplicate.`,
+        {
+          taskId,
+          jiraIssueKey,
+          correlationLabel,
+          origin,
+          cause:
+            storageErr instanceof Error ? storageErr.message : String(storageErr),
+        }
+      );
+    }
   }
 }
