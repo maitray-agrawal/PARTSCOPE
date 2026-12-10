@@ -116,9 +116,9 @@ export class AssessmentService {
   }
 
   public async getAssessment(changeId: string): Promise<Assessment> {
-    const trimmed = changeId?.trim();
-    if (!trimmed) {
-      throw new PartscopeError('VALIDATION_ERROR', 'changeId is required.');
+    const trimmed = typeof changeId === 'string' ? changeId.trim() : '';
+    if (!trimmed || trimmed.length > 128) {
+      throw new PartscopeError('VALIDATION_ERROR', 'Valid changeId is required.');
     }
 
     const assessment = await this.assessmentRepo.findByChangeId(trimmed);
@@ -145,6 +145,12 @@ export class AssessmentService {
     };
   }> {
     const assessment = await this.getAssessment(changeId);
+    if (evidenceIds !== undefined && !Array.isArray(evidenceIds)) {
+      throw new PartscopeError(
+        'VALIDATION_ERROR',
+        'evidenceIds must be an array of strings when provided.'
+      );
+    }
     const filtered =
       evidenceIds && evidenceIds.length > 0
         ? assessment.evidence.filter((ev) => evidenceIds.includes(ev.id))

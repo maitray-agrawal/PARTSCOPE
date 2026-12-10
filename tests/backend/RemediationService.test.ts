@@ -52,7 +52,7 @@ async function setupAnalyzedChange(jiraClient: JiraClient) {
     'user-1'
   );
   await container.assessmentService.analyzeChange(change.id);
-  return { container, change };
+  return { container, change, storage };
 }
 
 describe('RemediationService', () => {
@@ -69,7 +69,7 @@ describe('RemediationService', () => {
     expect(proposal.tasks.length).toBeGreaterThan(0);
     expect(jira.calls.length).toBe(0);
 
-    // Attempt creation before approval (even if extra client-side flags were sent)
+    // Attempt creation before approval with tampered client-side flag -> VALIDATION_ERROR
     await expect(
       container.remediationService.createRemediation(
         {
@@ -79,20 +79,87 @@ describe('RemediationService', () => {
         },
         'user-1'
       )
+    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+
+    // Clean unapproved creation attempt -> APPROVAL_REQUIRED
+    await expect(
+      container.remediationService.createRemediation(
+        {
+          changeId: change.id,
+          proposalId: proposal.id,
+        },
+        'user-1'
+      )
     ).rejects.toMatchObject({ code: 'APPROVAL_REQUIRED' });
 
     expect(jira.calls.length).toBe(0);
   });
 
-  it('prevents Jira issue creation after proposal rejection', async () => {
+  it('rejects invalid decision values and empty approvedTaskIds arrays cleanly', async () => {
     const jira = new StubJiraClient();
     const { container, change } = await setupAnalyzedChange(jira);
-
     const proposal = await container.remediationService.proposeRemediation({
       changeId: change.id,
       targetProjectKey: 'ENG',
     });
 
+    for (const badDecision of ['MAYBE', 'approve', '', null, 123]) {
+      await expect(
+        container.remediationService.recordDecision(
+          {
+            changeId: change.id,
+            proposalId: proposal.id,
+            decision: badDecision as 'APPROVE',
+          },
+          'reviewer-1'
+        )
+      ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+    }
+
+    // Explicitly empty approvedTaskIds must fail with VALIDATION_ERROR (never approve all!)
+    await expect(
+      container.remediationService.recordDecision(
+        {
+          changeId: change.id,
+          proposalId: proposal.id,
+          decision: 'APPROVE',
+          approvedTaskIds: [],
+        },
+        'reviewer-1'
+      )
+    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+
+    // Proposal must remain PENDING_APPROVAL
+    const stored = await container.remediationService.getLatestProposal(change.id);
+    expect(stored?.status).toBe('PENDING_APPROVAL');
+    expect(stored?.approvedBy).toBeNull();
+  });
+
+  it('supports partial task approval with duplicate normalization and clears approval on rejection', async () => {
+    const jira = new StubJiraClient();
+    const { container, change } = await setupAnalyzedChange(jira);
+    const proposal = await container.remediationService.proposeRemediation({
+      changeId: change.id,
+      targetProjectKey: 'ENG',
+    });
+    expect(proposal.tasks.length).toBeGreaterThanOrEqual(2);
+
+    const firstTaskId = proposal.tasks[0].id;
+    const partiallyApproved = await container.remediationService.recordDecision(
+      {
+        changeId: change.id,
+        proposalId: proposal.id,
+        decision: 'APPROVE',
+        approvedTaskIds: [firstTaskId, firstTaskId],
+      },
+      'reviewer-1'
+    );
+
+    expect(partiallyApproved.status).toBe('APPROVED');
+    expect(partiallyApproved.tasks[0].approvalState).toBe('APPROVED');
+    expect(partiallyApproved.tasks[1].approvalState).toBe('REJECTED');
+
+    // Rejecting clears approvedBy/approvedAt and blocks later decision/creation
     const rejected = await container.remediationService.recordDecision(
       {
         changeId: change.id,
@@ -100,17 +167,67 @@ describe('RemediationService', () => {
         decision: 'REJECT',
         rejectionReason: 'Wait for supplier datasheet clarification',
       },
-      'reviewer-1'
+      'reviewer-2'
     );
 
     expect(rejected.status).toBe('REJECTED');
+    expect(rejected.approvedBy).toBeNull();
+    expect(rejected.approvedAt).toBeNull();
+    expect(rejected.rejectedBy).toBe('reviewer-2');
+    expect(rejected.rejectedAt).toBeTruthy();
+    expect(rejected.rejectionReason).toBe('Wait for supplier datasheet clarification');
+    expect(rejected.tasks.every((t) => t.approvalState === 'REJECTED')).toBe(true);
+
+    const asmAfterReject = await container.assessmentService.getAssessment(change.id);
+    expect(asmAfterReject.approvalStatus).toBe('REJECTED');
+    expect(asmAfterReject.approvedBy).toBeUndefined();
+
+    await expect(
+      container.remediationService.recordDecision(
+        {
+          changeId: change.id,
+          proposalId: proposal.id,
+          decision: 'APPROVE',
+        },
+        'reviewer-1'
+      )
+    ).rejects.toMatchObject({ code: 'CONFLICT' });
 
     await expect(
       container.remediationService.createRemediation(
         { changeId: change.id, proposalId: proposal.id },
-        'reviewer-1'
+        'reviewer-2'
       )
     ).rejects.toMatchObject({ code: 'APPROVAL_REQUIRED' });
+  });
+
+  it('prevents overwriting an existing proposal in any state (PENDING_APPROVAL, APPROVED, CREATED)', async () => {
+    const jira = new StubJiraClient();
+    const { container, change } = await setupAnalyzedChange(jira);
+
+    const first = await container.remediationService.proposeRemediation({
+      changeId: change.id,
+      targetProjectKey: 'ENG',
+    });
+
+    await expect(
+      container.remediationService.proposeRemediation({
+        changeId: change.id,
+        targetProjectKey: 'ENG',
+      })
+    ).rejects.toMatchObject({ code: 'CONFLICT' });
+
+    await container.remediationService.recordDecision(
+      { changeId: change.id, proposalId: first.id, decision: 'APPROVE' },
+      'reviewer-1'
+    );
+
+    await expect(
+      container.remediationService.proposeRemediation({
+        changeId: change.id,
+        targetProjectKey: 'ENG',
+      })
+    ).rejects.toMatchObject({ code: 'CONFLICT' });
   });
 
   it('rejects invalid task IDs cleanly', async () => {
@@ -138,7 +255,7 @@ describe('RemediationService', () => {
     ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
   });
 
-  it('creates approved Jira issues, stores keys, and prevents duplicates on retry', async () => {
+  it('creates approved Jira issues with recovery labels, stores keys, and prevents duplicates on retry', async () => {
     const jira = new StubJiraClient();
     const { container, change } = await setupAnalyzedChange(jira);
     const proposal = await container.remediationService.proposeRemediation({
@@ -163,6 +280,8 @@ describe('RemediationService', () => {
     expect(first.createdIssueKeys.length).toBe(proposal.tasks.length);
     expect(first.proposal.status).toBe('CREATED');
     expect(jira.calls.length).toBe(proposal.tasks.length);
+    expect(jira.calls[0].labels).toContain('partscope');
+    expect(jira.calls[0].labels?.some((l) => l.startsWith('partscope-task-'))).toBe(true);
 
     // Retry with same idempotencyKey
     const retrySameKey = await container.remediationService.createRemediation(
@@ -190,11 +309,23 @@ describe('RemediationService', () => {
     expect(retryDifferentKey.alreadyCreatedIssueKeys).toEqual(first.createdIssueKeys);
     expect(jira.calls.length).toBe(proposal.tasks.length);
 
+    // Decision state cannot be rewritten once creation completed
+    await expect(
+      container.remediationService.recordDecision(
+        {
+          changeId: change.id,
+          proposalId: proposal.id,
+          decision: 'REJECT',
+        },
+        'reviewer-1'
+      )
+    ).rejects.toMatchObject({ code: 'CONFLICT' });
+
     const updatedAssessment = await container.assessmentService.getAssessment(change.id);
     expect(updatedAssessment.createdJiraIssueKeys).toEqual(first.createdIssueKeys);
   });
 
-  it('surfaces Jira permission and API failures without reporting false success, and retries only failed tasks', async () => {
+  it('persists partial Jira creations incrementally and retries only failed tasks without false success', async () => {
     const jira = new StubJiraClient();
     const { container, change } = await setupAnalyzedChange(jira);
     const proposal = await container.remediationService.proposeRemediation({
@@ -234,6 +365,14 @@ describe('RemediationService', () => {
     expect(partial.failedTasks.length).toBe(1);
     expect(partial.createdIssueKeys.length).toBe(proposal.tasks.length - 1);
 
+    // Cannot rewrite decision once PARTIALLY_CREATED
+    await expect(
+      container.remediationService.recordDecision(
+        { changeId: change.id, proposalId: proposal.id, decision: 'REJECT' },
+        'reviewer-1'
+      )
+    ).rejects.toMatchObject({ code: 'CONFLICT' });
+
     // Subsequent retry creates only the 1 failed task
     jira.behavior = 'ok';
     const previousCallCount = jira.calls.length;
@@ -246,7 +385,7 @@ describe('RemediationService', () => {
     expect(jira.calls.length).toBe(previousCallCount + 1);
   });
 
-  it('rejects modified payloads, unauthorized callers, idempotency mismatches, and overwriting created proposals', async () => {
+  it('rejects modified payloads, unauthorized callers, and idempotency mismatches', async () => {
     const jira = new StubJiraClient();
     const { container, change } = await setupAnalyzedChange(jira);
     const proposal = await container.remediationService.proposeRemediation({
@@ -311,18 +450,6 @@ describe('RemediationService', () => {
         },
         'reviewer-1'
       )
-    ).rejects.toMatchObject({ code: 'CONFLICT' });
-
-    // Complete remaining tasks and verify proposeRemediation cannot overwrite a CREATED proposal
-    await container.remediationService.createRemediation(
-      { changeId: change.id, proposalId: proposal.id },
-      'reviewer-1'
-    );
-    await expect(
-      container.remediationService.proposeRemediation({
-        changeId: change.id,
-        targetProjectKey: 'ENG',
-      })
     ).rejects.toMatchObject({ code: 'CONFLICT' });
   });
 });

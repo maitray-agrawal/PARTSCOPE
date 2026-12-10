@@ -1,6 +1,13 @@
 import { kvs, WhereConditions } from '@forge/kvs';
 import { PartscopeError } from '../errors';
-import type { StorageAdapter, StorageEntry } from './StorageAdapter';
+import {
+  validateTransactionOperations,
+  type StorageAdapter,
+  type StorageEntry,
+  type StorageTransactionOp,
+} from './StorageAdapter';
+
+type KvsTransactionValue = Parameters<ReturnType<typeof kvs.transact>['set']>[1];
 
 /**
  * Production Forge Key-Value Store adapter backed by @forge/kvs.
@@ -69,6 +76,29 @@ export class ForgeKvsAdapter implements StorageAdapter {
       throw new PartscopeError(
         'STORAGE_ERROR',
         `Failed to query prefix "${prefix}" from Forge KVS.`,
+        { cause: error instanceof Error ? error.message : String(error) }
+      );
+    }
+  }
+
+  public async transact(operations: StorageTransactionOp[]): Promise<void> {
+    if (operations.length === 0) return;
+
+    try {
+      validateTransactionOperations(operations);
+      const tx = kvs.transact();
+      for (const op of operations) {
+        if (op.type === 'set') {
+          tx.set(op.key, op.value as KvsTransactionValue);
+        } else {
+          tx.delete(op.key);
+        }
+      }
+      await tx.execute();
+    } catch (error) {
+      throw new PartscopeError(
+        'STORAGE_ERROR',
+        'Failed to execute Forge KVS transaction.',
         { cause: error instanceof Error ? error.message : String(error) }
       );
     }

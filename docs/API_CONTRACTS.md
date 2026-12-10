@@ -59,18 +59,27 @@ Strictly read-only. Returns `NOT_FOUND` if the change or assessment has not been
 ### 2.4 `proposeRemediation`
 Reads the persisted `Assessment` and deterministically constructs reviewable `RemediationTask` candidates grouped by affected records and evidence gaps (e.g., validation updates, specification reviews, evidence gap closure, conflict resolution). Never calls the Jira REST API. Sets `proposal.status = 'PENDING_APPROVAL'` and updates `EngineeringChange.status = 'IN_REVIEW'`.
 
+- **Single-proposal MVP rule:** If a `RemediationProposal` already exists for `changeId` (in any state), `proposeRemediation` returns `CONFLICT` instead of overwriting existing tasks, approvals, or Jira references. Multiple proposal versions per change are deferred past MVP.
+
 ### 2.5 `recordRemediationDecision`
-Persists explicit human approval or rejection on the server using the authenticated Forge caller (`context.accountId`).
-- `decision: 'APPROVE'`: marks requested `approvedTaskIds` (or all non-rejected tasks if omitted) as `APPROVED`, sets `proposal.status = 'APPROVED'`, `approvedBy`, `approvedAt`.
-- `decision: 'REJECT'`: marks proposal `REJECTED`, sets `rejectedBy`, `rejectedAt`, `rejectionReason`.
+Persists explicit human approval or rejection on the server using the authenticated Forge caller (`req.context.accountId` — never from payload fields).
+- `decision`: must be exactly `'APPROVE'` or `'REJECT'`. Any other value returns `VALIDATION_ERROR`.
+- `approvedTaskIds` semantics:
+  - Omitted (`undefined`): approves all tasks in the proposal (backward-compatible default).
+  - Non-empty `string[]`: deduplicates and approves only the selected IDs; unselected tasks become `'REJECTED'`.
+  - Explicitly empty array (`[]`): rejected with `VALIDATION_ERROR`.
+  - Unknown or malformed IDs: rejected with `VALIDATION_ERROR`.
+- `decision: 'REJECT'`: clears `approvedBy = null` and `approvedAt = null` (and clears approval metadata on `Assessment`), sets `rejectedBy`, `rejectedAt`, and `rejectionReason`, and marks uncreated tasks `'REJECTED'`.
+- **State-transition guard:** Once issue creation begins (`PARTIALLY_CREATED`, `CREATED`, `FAILED`) or the proposal is `REJECTED`, `recordRemediationDecision` returns `CONFLICT`.
 
 ### 2.6 `createRemediation`
 Server-side guarded Jira issue creation:
-1. Reads `RemediationProposal` from storage. Never trusts a client-supplied `approved` flag.
-2. Rejects with `APPROVAL_REQUIRED` if `proposal.status` is not `'APPROVED'` or `'PARTIALLY_CREATED'`, or if `approvedBy` is missing.
-3. Filters requested `taskIds` (or all `APPROVED` tasks); rejects with `VALIDATION_ERROR` if any requested task ID does not exist or is not in `APPROVED`/`CREATED` state.
-4. **Idempotency:** Tasks already in `CREATED` state with a `jiraIssueKey` are returned in `alreadyCreatedIssueKeys` without issuing a duplicate `POST /rest/api/3/issue` request.
-5. **Failure handling:** Permission failures (`401`/`403`) map to `PERMISSION_DENIED`; other Jira HTTP/network failures map to `JIRA_API_ERROR`. Partial successes persist created keys immediately and mark failed tasks `FAILED` with `lastError` so retries create only remaining tasks.
+1. Reads `RemediationProposal` from storage. Rejects requests containing server-managed override fields (`approved`, `approvedBy`, `tasks`, `targetProjectKey`, `status`, `accountId`, etc.) with `VALIDATION_ERROR`.
+2. Rejects with `APPROVAL_REQUIRED` if `proposal.status` is not `'APPROVED'`, `'PARTIALLY_CREATED'`, `'CREATED'`, or `'FAILED'`, or if `approvedBy` is missing.
+3. Enforces caller identity: `req.context.accountId` must match `proposal.approvedBy` (`PERMISSION_DENIED` otherwise).
+4. Filters requested `taskIds` (non-empty `string[]` if provided); rejects unknown IDs (`VALIDATION_ERROR`) or unapproved/rejected tasks (`APPROVAL_REQUIRED`).
+5. **Incremental persistence & idempotency:** Each created Jira issue is persisted to KVS immediately after creation. Tasks already in `CREATED` state with a `jiraIssueKey` are returned in `alreadyCreatedIssueKeys` without issuing a duplicate `POST /rest/api/3/issue` request. Reusing an `idempotencyKey` with a different `taskIds` fingerprint returns `CONFLICT`.
+6. **Recovery labels & failure handling:** Issues include `partscope`, `partscope-change-<changeId>`, `partscope-prop-<proposalId>`, and `partscope-task-<taskId>` labels. Permission failures (`401`/`403`) map to `PERMISSION_DENIED`; other Jira HTTP (`400`/`429`/`5xx`), network, or malformed-JSON failures map to `JIRA_API_ERROR` without false success.
 
 ## 3. Rovo Action Contracts (Read-Only)
 

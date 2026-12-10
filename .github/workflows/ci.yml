@@ -1,0 +1,53 @@
+name: PARTSCOPE CI
+
+on:
+  push:
+    branches:
+      - main
+      - feature/ui
+      - feature/data
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Typecheck, Lint, Test & Build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.1'
+          cache: 'npm'
+          cache-dependency-path: |
+            package-lock.json
+            src/frontend/package-lock.json
+
+      - name: Install root dependencies
+        run: npm ci
+
+      - name: Install Custom UI dependencies
+        run: npm --prefix src/frontend ci
+
+      - name: Typecheck backend and shared contracts
+        run: npm run typecheck
+
+      - name: Typecheck Custom UI
+        run: npm run typecheck:ui
+
+      - name: Run ESLint
+        run: npm run lint
+
+      - name: Run Vitest suite
+        run: npm test
+
+      - name: Run production build
+        run: npm run build

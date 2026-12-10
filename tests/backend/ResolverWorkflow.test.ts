@@ -15,7 +15,7 @@ const mockJira: JiraClient = {
   }),
 };
 
-describe('Forge Resolver End-to-End Workflow', () => {
+describe('Forge Resolver End-to-End Workflow & Security', () => {
   it('runs the full P-204 -> P-204B workflow across resolver handlers', async () => {
     const storage = new InMemoryStorageAdapter();
     const container = createPartscopeContainer(storage, mockJira);
@@ -37,6 +37,7 @@ describe('Forge Resolver End-to-End Workflow', () => {
       context: { accountId: 'acct-eng-1' },
     });
     expect(reg.ok).toBe(true);
+    expect(reg.data?.change.createdBy).toBe('acct-eng-1');
     const changeId = reg.data!.change.id;
 
     // Read-only assessment before analyze returns NOT_FOUND
@@ -90,6 +91,14 @@ describe('Forge Resolver End-to-End Workflow', () => {
     expect(approved.ok).toBe(true);
     expect(approved.data!.proposal.approvedBy).toBe('acct-eng-1');
 
+    // Different caller accountId cannot execute another reviewer's approval
+    const unauthorizedExec = await handlers[RESOLVER_OPERATIONS.CREATE_REMEDIATION]({
+      payload: { changeId, proposalId },
+      context: { accountId: 'acct-attacker' },
+    });
+    expect(unauthorizedExec.ok).toBe(false);
+    expect(unauthorizedExec.error?.code).toBe('PERMISSION_DENIED');
+
     const created = await handlers[RESOLVER_OPERATIONS.CREATE_REMEDIATION]({
       payload: { changeId, proposalId },
       context: { accountId: 'acct-eng-1' },
@@ -100,7 +109,7 @@ describe('Forge Resolver End-to-End Workflow', () => {
     );
   });
 
-  it('returns structured error envelopes for invalid payloads, missing IDs, and storage failures', async () => {
+  it('rejects missing accountId, accountId payload injection, unknown changes, malformed payloads, and storage failures', async () => {
     const storage = new InMemoryStorageAdapter();
     const container = createPartscopeContainer(storage, mockJira);
     const handlers = createPartscopeHandlers(container);
@@ -113,11 +122,45 @@ describe('Forge Resolver End-to-End Workflow', () => {
     expect(invalidReg.ok).toBe(false);
     expect(invalidReg.error?.code).toBe('VALIDATION_ERROR');
 
+    // Attempt to inject accountId/createdBy via registerChange payload
+    const injectedReg = await handlers[RESOLVER_OPERATIONS.REGISTER_CHANGE]({
+      payload: {
+        changeReference: 'SCN-1',
+        supplier: 'Acme',
+        oldComponentId: 'P-204',
+        proposedComponentId: 'P-204B',
+        summary: 'Summary',
+        ...({ accountId: 'spoofed-user' } as object),
+      },
+      context: { accountId: 'real-user' },
+    });
+    expect(injectedReg.ok).toBe(false);
+    expect(injectedReg.error?.code).toBe('VALIDATION_ERROR');
+
     const missingId = await handlers[RESOLVER_OPERATIONS.GET_CHANGE]({
       payload: { changeId: '   ' },
     });
     expect(missingId.ok).toBe(false);
     expect(missingId.error?.code).toBe('VALIDATION_ERROR');
+
+    const unknownChange = await handlers[RESOLVER_OPERATIONS.GET_CHANGE]({
+      payload: { changeId: 'EC-UNKNOWN-999' },
+    });
+    expect(unknownChange.ok).toBe(false);
+    expect(unknownChange.error?.code).toBe('NOT_FOUND');
+
+    // Decision without Forge context accountId
+    const missingAuth = await handlers[
+      RESOLVER_OPERATIONS.RECORD_REMEDIATION_DECISION
+    ]({
+      payload: {
+        changeId: 'EC-P204-P204B',
+        proposalId: 'PROP-EC-P204-P204B',
+        decision: 'APPROVE',
+      },
+    });
+    expect(missingAuth.ok).toBe(false);
+    expect(missingAuth.error?.code).toBe('PERMISSION_DENIED');
 
     const failingStorage = {
       get: async () => {
@@ -130,6 +173,9 @@ describe('Forge Resolver End-to-End Workflow', () => {
         throw new Error('KVS timeout');
       },
       queryPrefix: async () => {
+        throw new Error('KVS timeout');
+      },
+      transact: async () => {
         throw new Error('KVS timeout');
       },
     };

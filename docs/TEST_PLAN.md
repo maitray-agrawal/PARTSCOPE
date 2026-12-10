@@ -4,42 +4,50 @@
 
 | Check | Command | Scope |
 |---|---|---|
-| Typecheck (Backend & Shared) | `npm run typecheck` | `src/index.ts`, `src/shared/`, `src/engine/`, `src/backend/`, `src/rovo/`, `tests/backend/` |
+| Typecheck (Backend & Shared) | `npm run typecheck` | `src/index.ts`, `src/shared/`, `src/engine/`, `src/backend/`, `src/rovo/`, `tests/` |
 | Typecheck (Custom UI) | `npm run typecheck:ui` | `src/frontend/` + `src/shared/` |
 | Lint | `npm run lint` | ESLint across backend, engine, rovo, shared, and tests |
-| Unit & Integration Tests | `npm test` | Vitest suite under `tests/backend/` |
+| Unit & Integration Tests | `npm test` | Vitest suite discovering `tests/**/*.test.ts` (`tests/backend/` + future `tests/fixtures/`) |
 | Full Build | `npm run build` | Backend TS compile + Vite Custom UI bundle (`src/frontend/dist`) |
-| Forge Manifest Validation | `npm run forge:lint` | Requires `@forge/cli` installed + `forge login` + registered `app.id` |
+| Forge Manifest Validation | `npm run forge:lint` | `forge lint` against `manifest.yml` |
 
 ## 2. Backend & Engine Test Coverage (`tests/backend/`)
 
 ### 2.1 Graph Engine (`ImpactEngine.test.ts`)
-- **Direct relationships:** depth-1 reachability from `P-204` (`COMP-H-410`, `VAR-HYBRID-SUV`, `SPEC-HV-012`).
-- **Multi-hop relationships:** depth-2+ traversal (`P-204 -> H-410 -> VAR-EV-SEDAN`, `P-204 -> SPEC-HV-012 -> VAL-THERM-09`).
-- **Cycles:** cyclic edge `B -> A` terminates cleanly with cycle trace warning.
-- **Duplicate paths:** diamond paths merge `evidenceIds`, increment `alternatePathCount`, and avoid duplicate findings.
-- **Potential & Unknown classifications:** `CONFIRMED` downstream of `POTENTIAL` remains `POTENTIAL`; `UNKNOWN` remains `UNKNOWN`; an explicit `CONFIRMED` alternate path preserves `CONFIRMED`.
-- **No downstream dependency:** isolated component `P-999` returns 0 findings with explicit warning.
+- Direct depth-1 and multi-hop depth-2+ reachability on `P-204`.
+- Cycle termination and cycle warning emission.
+- Duplicate-path deduplication (`alternatePathCount`, merged `evidenceIds`, strongest explicit `CONFIRMED` path preference).
+- `POTENTIAL` and `UNKNOWN` classification preservation without silent promotion.
+- Missing start node error, empty graph, and isolated component `P-999` (no downstream dependencies).
 
 ### 2.2 Evidence Engine (`EvidenceService.test.ts`)
-- Evaluates `CURRENT`, `OUTDATED`, `MISSING`, and `CONFLICTING` evidence states.
-- Synthesizes explicit `MISSING` gap records when a dependency cites an absent evidence ID or has `evidenceIds: []`.
-- Verifies worst-case precedence (`CONFLICTING > MISSING > OUTDATED > CURRENT`).
+- `CURRENT`, `OUTDATED`, `MISSING`, and `CONFLICTING` evaluation.
+- Synthetic `MISSING` record generation for unresolved or empty `evidenceIds`.
+- Empty findings/catalog handling and worst-case severity precedence (`CONFLICTING > MISSING > OUTDATED > CURRENT`).
 
-### 2.3 Remediation & Jira Gate (`RemediationService.test.ts`)
-- `proposeRemediation` creates 0 Jira issues.
-- `createRemediation` rejects unapproved proposals (`APPROVAL_REQUIRED`) even if a client passes `{ approved: true }`.
-- Rejecting a proposal blocks Jira issue creation (`APPROVAL_REQUIRED`).
-- Invalid task IDs return `VALIDATION_ERROR`.
-- Successful creation stores `jiraIssueKey` per task and on `Assessment.createdJiraIssueKeys`.
-- Retries (same or new `idempotencyKey`) skip already-created tasks without creating duplicate Jira issues.
-- Jira `403` maps to `PERMISSION_DENIED`; Jira `500`/network error maps to `JIRA_API_ERROR`; partial failures persist created keys and safely retry only remaining failed tasks.
+### 2.3 Remediation Security & Lifecycle (`RemediationService.test.ts`)
+- `proposeRemediation` creates 0 Jira issues and rejects overwriting any existing proposal (`CONFLICT`).
+- Invalid decision values (`'MAYBE'`, `'approve'`, `''`, `null`, `123`) rejected with `VALIDATION_ERROR`.
+- Explicitly empty `approvedTaskIds: []` rejected with `VALIDATION_ERROR`; duplicate IDs normalized; partial approval marks unselected tasks `REJECTED`.
+- `REJECT` clears `approvedBy`/`approvedAt` and blocks subsequent decisions (`CONFLICT`) and creation (`APPROVAL_REQUIRED`).
+- `createRemediation` blocks unapproved/rejected tasks (`APPROVAL_REQUIRED`), invalid task IDs (`VALIDATION_ERROR`), unauthorized callers (`PERMISSION_DENIED`), client-injected server fields (`VALIDATION_ERROR`), and `idempotencyKey` task mismatches (`CONFLICT`).
+- Verifies incremental per-task persistence, recovery labels (`partscope-task-...`), partial Jira failure recovery, and duplicate-free retries.
 
-### 2.4 Resolver Workflow & Rovo (`ResolverWorkflow.test.ts`, `RovoIntegration.test.ts`)
-- End-to-end `P-204 -> P-204B` lifecycle across `createPartscopeHandlers`.
-- Read-only guarantees on `getAssessment` and `getEvidence`.
-- Rovo action handlers return strictly persisted records, preserve uncertainty counts, disclose evidence gaps, attach `ROVO_GUARDRAILS`, and report `verifiedInSite: false` until verified on a live Rovo site.
+### 2.4 Jira Integration (`JiraIntegrationService.test.ts`)
+- Pre-request validation of `projectKey`, `issueType`, `summary`, `description`.
+- Valid ADF `doc` v1 description, sanitized labels, and graceful fallback on malformed `self` URL.
+- `401`/`403` -> `PERMISSION_DENIED`; `400`/`429`/`500`/network error/malformed JSON/missing `key` or `id` -> `JIRA_API_ERROR`.
+
+### 2.5 Repositories & KVS Transactions (`Repositories.test.ts`)
+- Atomic proposal + change-index persistence (`RemediationRepository.save`).
+- Full rollback on simulated KVS transaction failure (`saveWithIdempotency` leaves prior state intact).
+- Enforcement of KVS transaction limits (max 25 operations, unique keys, max 500-char keys).
+
+### 2.6 Resolver Boundary & Rovo (`ResolverWorkflow.test.ts`, `RovoIntegration.test.ts`)
+- End-to-end `P-204 -> P-204B` workflow through `createPartscopeHandlers`.
+- Missing Forge `accountId`, payload `accountId` injection rejection, unknown change ID, missing assessment, malformed payloads, and storage failure envelopes.
+- Read-only Rovo handlers (`rovoGetAssessment`, `rovoGetEvidence`, `rovoGetRemediation`) preserve uncertainty counts, evidence gaps, `ROVO_GUARDRAILS`, and `verifiedInSite: false`.
 
 ## 3. Team Integration Acceptance Cases (Post-PR Merge)
-- Merge `feature/data` (`data/fixtures/**`, `tests/fixtures/**`) and execute deterministic engine assertions against Satwik's full fixture set.
-- Merge `feature/ui` (`src/frontend/**`, `tests/frontend/**`) and run `npm run build:ui`, frontend tests, and live Jira installation test on a Forge development site.
+- Merge `feature/data` (`data/fixtures/**`, `tests/fixtures/**`): `vitest` automatically picks up `tests/fixtures/**/*.test.ts`.
+- Merge `feature/ui` (`src/frontend/**`, `tests/frontend/**`): run `npm run build:ui`, frontend tests, `forge deploy -e development`, `forge install --upgrade`, and full live Jira UI smoke tests.

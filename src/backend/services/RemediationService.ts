@@ -9,13 +9,134 @@ import type {
   EngineeringChange,
   ImpactFinding,
   RemediationProposal,
+  RemediationProposalStatus,
   RemediationTask,
 } from '../../shared/types';
 import { PartscopeError } from '../errors';
 import { RemediationRepository } from '../repositories/RemediationRepository';
 import { AssessmentService } from './AssessmentService';
 import { ChangeService } from './ChangeService';
-import type { JiraClient } from './JiraIntegrationService';
+import { formatJiraLabel, type JiraClient } from './JiraIntegrationService';
+
+const MAX_ID_LENGTH = 128;
+const MAX_REASON_LENGTH = 1000;
+const PROJECT_KEY_REGEX = /^[A-Z][A-Z0-9_]{0,19}$/;
+
+const FORBIDDEN_SERVER_FIELDS = new Set([
+  'accountId',
+  'createdBy',
+  'approved',
+  'approvedBy',
+  'approvedAt',
+  'rejectedBy',
+  'rejectedAt',
+  'status',
+  'tasks',
+  'targetProjectKey',
+  'jiraIssueKey',
+  'jiraIssueUrl',
+  'approvalState',
+]);
+
+/**
+ * Explicit proposal state-transition table for decision updates.
+ * Once issue creation starts (PARTIALLY_CREATED / CREATED / FAILED) or proposal
+ * is REJECTED, decisions cannot rewrite approval/rejection state.
+ */
+const DECISION_ALLOWED_SOURCE_STATES = new Set<RemediationProposalStatus>([
+  'PENDING_APPROVAL',
+  'APPROVED',
+]);
+
+function assertPlainObject(
+  input: unknown,
+  contextName: string
+): Record<string, unknown> {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw new PartscopeError(
+      'VALIDATION_ERROR',
+      `${contextName} payload must be a JSON object.`
+    );
+  }
+  return input as Record<string, unknown>;
+}
+
+function assertAllowedFields(
+  raw: Record<string, unknown>,
+  allowedFields: readonly string[]
+): void {
+  const allowedSet = new Set(allowedFields);
+  for (const key of Object.keys(raw)) {
+    if (allowedSet.has(key)) {
+      continue;
+    }
+    if (FORBIDDEN_SERVER_FIELDS.has(key)) {
+      throw new PartscopeError(
+        'VALIDATION_ERROR',
+        `Request contains server-managed field "${key}" that cannot be supplied by client.`,
+        { tamperedField: key }
+      );
+    }
+    throw new PartscopeError(
+      'VALIDATION_ERROR',
+      `Unexpected request field "${key}".`,
+      { unexpectedField: key }
+    );
+  }
+}
+
+function requireBoundedString(
+  value: unknown,
+  fieldName: string,
+  maxLength: number = MAX_ID_LENGTH
+): string {
+  if (typeof value !== 'string') {
+    throw new PartscopeError(
+      'VALIDATION_ERROR',
+      `${fieldName} must be a non-empty string.`
+    );
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    throw new PartscopeError(
+      'VALIDATION_ERROR',
+      `${fieldName} must be a non-empty string.`
+    );
+  }
+  if (trimmed.length > maxLength) {
+    throw new PartscopeError(
+      'VALIDATION_ERROR',
+      `${fieldName} exceeds maximum length of ${maxLength} characters.`
+    );
+  }
+  return trimmed;
+}
+
+function validateOptionalTaskIdList(
+  value: unknown,
+  fieldName: string
+): string[] | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (!Array.isArray(value)) {
+    throw new PartscopeError(
+      'VALIDATION_ERROR',
+      `${fieldName} must be an array of task IDs when provided.`
+    );
+  }
+  if (value.length === 0) {
+    throw new PartscopeError(
+      'VALIDATION_ERROR',
+      `${fieldName} cannot be an empty array when explicitly provided.`
+    );
+  }
+  const normalized: string[] = [];
+  for (const item of value) {
+    normalized.push(requireBoundedString(item, `${fieldName} entry`, MAX_ID_LENGTH));
+  }
+  return [...new Set(normalized)];
+}
 
 function buildCandidateTasks(
   proposalId: string,
@@ -75,12 +196,16 @@ function buildCandidateTasks(
       title: `[PARTSCOPE] Resolve spec & conflict review for ${change.proposedComponentId}`,
       description: [
         `Engineering Change: ${change.id} (${change.changeReference})`,
-        `Specifications affected: ${specFindings
-          .map((f) => `${f.node.code} (${f.node.name})`)
-          .join(', ') || 'See linked findings'}`,
-        `Evidence gaps/conflicts: ${gapEvidence
-          .map((e) => `${e.id} [${e.status}] (${e.sourceReference}): ${e.summary}`)
-          .join('\n') || 'None'}`,
+        `Specifications affected: ${
+          specFindings
+            .map((f) => `${f.node.code} (${f.node.name})`)
+            .join(', ') || 'See linked findings'
+        }`,
+        `Evidence gaps/conflicts: ${
+          gapEvidence
+            .map((e) => `${e.id} [${e.status}] (${e.sourceReference}): ${e.summary}`)
+            .join('\n') || 'None'
+        }`,
       ].join('\n\n'),
       issueType: 'Task',
       priority: gapEvidence.some((e) => e.status === 'CONFLICTING')
@@ -104,7 +229,7 @@ function buildCandidateTasks(
       title: `[PARTSCOPE] Verify POTENTIAL/UNKNOWN dependencies for ${change.oldComponentId}`,
       description: [
         `Engineering Change: ${change.id} (${change.changeReference})`,
-        `Findings requiring human validation (not confirmed automatically):`,
+        'Findings requiring human validation (not confirmed automatically):',
         ...uncertainFindings.map(
           (f: ImpactFinding) =>
             `- ${f.node.code} (${f.node.type}) [${f.classification}] via ${f.relationshipPath.join(' -> ')}`
@@ -127,7 +252,6 @@ function buildCandidateTasks(
     });
   }
 
-  // Fallback task if downstream findings exist without validation/spec/uncertain buckets
   if (tasks.length === 0 && findings.length > 0) {
     tasks.push({
       id: `${proposalId}-TASK-REVIEW`,
@@ -150,6 +274,29 @@ function buildCandidateTasks(
   return tasks;
 }
 
+function computeProposalBatchStatus(
+  tasks: readonly RemediationTask[],
+  hadFailuresInBatch: boolean
+): RemediationProposalStatus {
+  const approvedOrDone = tasks.filter(
+    (t) => t.approvalState !== 'REJECTED' && t.approvalState !== 'PROPOSED'
+  );
+  const createdCount = approvedOrDone.filter(
+    (t) => t.approvalState === 'CREATED'
+  ).length;
+
+  if (!hadFailuresInBatch && createdCount === approvedOrDone.length && createdCount > 0) {
+    return 'CREATED';
+  }
+  if (createdCount > 0 && (hadFailuresInBatch || createdCount < approvedOrDone.length)) {
+    return 'PARTIALLY_CREATED';
+  }
+  if (hadFailuresInBatch && createdCount === 0) {
+    return 'FAILED';
+  }
+  return 'APPROVED';
+}
+
 export class RemediationService {
   constructor(
     private readonly changeService: ChangeService,
@@ -160,18 +307,25 @@ export class RemediationService {
 
   /**
    * Builds reviewable remediation task proposals from a persisted Assessment.
-   * Strictly never calls Jira APIs.
+   * Never calls Jira APIs and never overwrites an existing proposal for a change.
    */
   public async proposeRemediation(
     input: ProposeRemediationRequest
   ): Promise<RemediationProposal> {
-    const changeId = input.changeId?.trim();
-    const targetProjectKey = input.targetProjectKey?.trim().toUpperCase();
+    const raw = assertPlainObject(input, 'proposeRemediation');
+    assertAllowedFields(raw, ['changeId', 'targetProjectKey']);
 
-    if (!changeId || !targetProjectKey) {
+    const changeId = requireBoundedString(raw.changeId, 'changeId');
+    const targetProjectKey = requireBoundedString(
+      raw.targetProjectKey,
+      'targetProjectKey',
+      20
+    ).toUpperCase();
+
+    if (!PROJECT_KEY_REGEX.test(targetProjectKey)) {
       throw new PartscopeError(
         'VALIDATION_ERROR',
-        'changeId and targetProjectKey are required.'
+        `Invalid targetProjectKey "${targetProjectKey}". Expected uppercase Jira key (e.g. ENG, PART).`
       );
     }
 
@@ -179,14 +333,11 @@ export class RemediationService {
     const assessment = await this.assessmentService.getAssessment(change.id);
 
     const existingProposal = await this.remediationRepo.findLatestByChangeId(change.id);
-    if (
-      existingProposal &&
-      (existingProposal.status === 'CREATED' ||
-        existingProposal.status === 'PARTIALLY_CREATED')
-    ) {
+    if (existingProposal) {
       throw new PartscopeError(
         'CONFLICT',
-        `Remediation proposal "${existingProposal.id}" already has created Jira issues and cannot be overwritten.`
+        `Remediation proposal "${existingProposal.id}" already exists for change "${change.id}" in status "${existingProposal.status}". Retrieve and use the existing proposal instead of overwriting it.`,
+        { existingProposalId: existingProposal.id, existingStatus: existingProposal.status }
       );
     }
 
@@ -227,18 +378,29 @@ export class RemediationService {
   public async getLatestProposal(
     changeId: string
   ): Promise<RemediationProposal | undefined> {
-    return this.remediationRepo.findLatestByChangeId(changeId);
+    const trimmed = requireBoundedString(changeId, 'changeId');
+    return this.remediationRepo.findLatestByChangeId(trimmed);
   }
 
   /**
-   * Records explicit human approval or rejection in server-side storage using
-   * the Forge-authenticated accountId.
+   * Records explicit human approval ('APPROVE') or rejection ('REJECT') in
+   * server-side storage using the Forge-authenticated context accountId.
    */
   public async recordDecision(
     input: RecordRemediationDecisionRequest,
     callerAccountId: string
   ): Promise<RemediationProposal> {
-    const accountId = callerAccountId?.trim();
+    const raw = assertPlainObject(input, 'recordRemediationDecision');
+    assertAllowedFields(raw, [
+      'changeId',
+      'proposalId',
+      'decision',
+      'approvedTaskIds',
+      'rejectionReason',
+    ]);
+
+    const accountId =
+      typeof callerAccountId === 'string' ? callerAccountId.trim() : '';
     if (!accountId) {
       throw new PartscopeError(
         'PERMISSION_DENIED',
@@ -246,51 +408,92 @@ export class RemediationService {
       );
     }
 
-    const proposal = await this.remediationRepo.findById(input.proposalId?.trim());
-    if (!proposal || proposal.changeId !== input.changeId?.trim()) {
+    const changeId = requireBoundedString(raw.changeId, 'changeId');
+    const proposalId = requireBoundedString(raw.proposalId, 'proposalId');
+
+    if (raw.decision !== 'APPROVE' && raw.decision !== 'REJECT') {
       throw new PartscopeError(
-        'NOT_FOUND',
-        `Remediation proposal "${input.proposalId}" was not found for change "${input.changeId}".`
+        'VALIDATION_ERROR',
+        `Invalid decision "${String(raw.decision)}". Expected "APPROVE" or "REJECT".`
       );
     }
 
-    if (proposal.status === 'CREATED') {
+    if (
+      raw.rejectionReason !== undefined &&
+      typeof raw.rejectionReason !== 'string'
+    ) {
+      throw new PartscopeError(
+        'VALIDATION_ERROR',
+        'rejectionReason must be a string when provided.'
+      );
+    }
+    if (
+      typeof raw.rejectionReason === 'string' &&
+      raw.rejectionReason.trim().length > MAX_REASON_LENGTH
+    ) {
+      throw new PartscopeError(
+        'VALIDATION_ERROR',
+        `rejectionReason exceeds maximum length of ${MAX_REASON_LENGTH} characters.`
+      );
+    }
+
+    const approvedTaskIds = validateOptionalTaskIdList(
+      raw.approvedTaskIds,
+      'approvedTaskIds'
+    );
+
+    const proposal = await this.remediationRepo.findById(proposalId);
+    if (!proposal || proposal.changeId !== changeId) {
+      throw new PartscopeError(
+        'NOT_FOUND',
+        `Remediation proposal "${proposalId}" was not found for change "${changeId}".`
+      );
+    }
+
+    if (!DECISION_ALLOWED_SOURCE_STATES.has(proposal.status)) {
       throw new PartscopeError(
         'CONFLICT',
-        'Remediation issues have already been created for this proposal.'
+        `Cannot record a decision when proposal "${proposal.id}" is in status "${proposal.status}".`
       );
     }
 
     const now = new Date().toISOString();
     const assessment = await this.assessmentService.getAssessment(proposal.changeId);
 
-    if (input.decision === 'REJECT') {
+    if (raw.decision === 'REJECT') {
       const updatedTasks = proposal.tasks.map((t) =>
         t.approvalState === 'CREATED'
           ? t
-          : { ...t, approvalState: 'REJECTED' as const }
+          : { ...t, approvalState: 'REJECTED' as const, lastError: null }
       );
       const updated: RemediationProposal = {
         ...proposal,
         status: 'REJECTED',
+        approvedBy: null,
+        approvedAt: null,
         rejectedBy: accountId,
         rejectedAt: now,
-        rejectionReason: input.rejectionReason?.trim() || 'Rejected by reviewer',
+        rejectionReason:
+          typeof raw.rejectionReason === 'string' && raw.rejectionReason.trim()
+            ? raw.rejectionReason.trim()
+            : 'Rejected by reviewer',
         updatedAt: now,
         tasks: updatedTasks,
       };
       await this.remediationRepo.save(updated);
-      await this.assessmentService.saveAssessment({
+      const nextAssessment: Assessment = {
         ...assessment,
         approvalStatus: 'REJECTED',
-      });
+      };
+      delete nextAssessment.approvedBy;
+      delete nextAssessment.approvedAt;
+      await this.assessmentService.saveAssessment(nextAssessment);
       return updated;
     }
 
-    const requestedTaskIds = input.approvedTaskIds;
-    if (requestedTaskIds && requestedTaskIds.length > 0) {
+    if (approvedTaskIds) {
       const validIds = new Set(proposal.tasks.map((t) => t.id));
-      const unknownIds = requestedTaskIds.filter((id) => !validIds.has(id));
+      const unknownIds = approvedTaskIds.filter((id) => !validIds.has(id));
       if (unknownIds.length > 0) {
         throw new PartscopeError(
           'VALIDATION_ERROR',
@@ -300,10 +503,9 @@ export class RemediationService {
       }
     }
 
-    const approveSet =
-      requestedTaskIds && requestedTaskIds.length > 0
-        ? new Set(requestedTaskIds)
-        : new Set(proposal.tasks.map((t) => t.id));
+    const approveSet = approvedTaskIds
+      ? new Set(approvedTaskIds)
+      : new Set(proposal.tasks.map((t) => t.id));
 
     const updatedTasks = proposal.tasks.map((t) => {
       if (t.approvalState === 'CREATED') return t;
@@ -313,7 +515,11 @@ export class RemediationService {
       return { ...t, approvalState: 'REJECTED' as const };
     });
 
-    if (!updatedTasks.some((t) => t.approvalState === 'APPROVED' || t.approvalState === 'CREATED')) {
+    if (
+      !updatedTasks.some(
+        (t) => t.approvalState === 'APPROVED' || t.approvalState === 'CREATED'
+      )
+    ) {
       throw new PartscopeError(
         'VALIDATION_ERROR',
         'At least one remediation task must be selected for approval.'
@@ -345,31 +551,17 @@ export class RemediationService {
 
   /**
    * Creates Jira issues strictly after validating server-side persisted approval.
-   * Ignores any client-supplied approval flags and enforces per-task idempotency.
+   * Persists each created Jira key immediately after creation to reduce partial-failure drift.
    */
   public async createRemediation(
     input: CreateRemediationRequest,
     callerAccountId: string
   ): Promise<CreateRemediationResponse> {
-    if (!input || typeof input !== 'object') {
-      throw new PartscopeError(
-        'VALIDATION_ERROR',
-        'Remediation creation payload must be an object.'
-      );
-    }
+    const raw = assertPlainObject(input, 'createRemediation');
+    assertAllowedFields(raw, ['changeId', 'proposalId', 'taskIds', 'idempotencyKey']);
 
-    const rawRecord = input as unknown as Record<string, unknown>;
-    const forbiddenFields = ['approvedBy', 'tasks', 'targetProjectKey', 'status', 'jiraIssueKey'];
-    const tamperedFields = forbiddenFields.filter((f) => f in rawRecord);
-    if (tamperedFields.length > 0) {
-      throw new PartscopeError(
-        'VALIDATION_ERROR',
-        `Request contains server-managed field(s) that cannot be supplied by client: ${tamperedFields.join(', ')}.`,
-        { tamperedFields }
-      );
-    }
-
-    const trimmedAccountId = callerAccountId?.trim();
+    const trimmedAccountId =
+      typeof callerAccountId === 'string' ? callerAccountId.trim() : '';
     if (!trimmedAccountId) {
       throw new PartscopeError(
         'PERMISSION_DENIED',
@@ -377,15 +569,28 @@ export class RemediationService {
       );
     }
 
-    const proposal = await this.remediationRepo.findById(input.proposalId?.trim());
-    if (!proposal || proposal.changeId !== input.changeId?.trim()) {
+    const changeId = requireBoundedString(raw.changeId, 'changeId');
+    const proposalId = requireBoundedString(raw.proposalId, 'proposalId');
+    const explicitTaskIds = validateOptionalTaskIdList(raw.taskIds, 'taskIds');
+    const idempotencyKey =
+      raw.idempotencyKey !== undefined
+        ? requireBoundedString(raw.idempotencyKey, 'idempotencyKey')
+        : undefined;
+
+    const proposal = await this.remediationRepo.findById(proposalId);
+    if (!proposal || proposal.changeId !== changeId) {
       throw new PartscopeError(
         'NOT_FOUND',
-        `Remediation proposal "${input.proposalId}" was not found for change "${input.changeId}".`
+        `Remediation proposal "${proposalId}" was not found for change "${changeId}".`
       );
     }
 
-    const allowedStatuses = new Set(['APPROVED', 'PARTIALLY_CREATED', 'CREATED', 'FAILED']);
+    const allowedStatuses = new Set<RemediationProposalStatus>([
+      'APPROVED',
+      'PARTIALLY_CREATED',
+      'CREATED',
+      'FAILED',
+    ]);
     if (!allowedStatuses.has(proposal.status) || !proposal.approvedBy) {
       throw new PartscopeError(
         'APPROVAL_REQUIRED',
@@ -402,38 +607,15 @@ export class RemediationService {
 
     const taskMap = new Map(proposal.tasks.map((t) => [t.id, t]));
     const requestedIds =
-      input.taskIds && input.taskIds.length > 0
-        ? [...new Set(input.taskIds)]
-        : proposal.tasks
-            .filter(
-              (t) =>
-                t.approvalState === 'APPROVED' ||
-                t.approvalState === 'CREATED' ||
-                t.approvalState === 'FAILED'
-            )
-            .map((t) => t.id);
-
-    if (input.idempotencyKey?.trim()) {
-      const priorRecord = await this.remediationRepo.getIdempotencyRecord(
-        proposal.id,
-        input.idempotencyKey.trim()
-      );
-      if (priorRecord) {
-        const expectedFingerprint = [...requestedIds].sort().join(',');
-        if (priorRecord.fingerprint !== expectedFingerprint) {
-          throw new PartscopeError(
-            'CONFLICT',
-            'Idempotency key was already used with a different set of remediation tasks.'
-          );
-        }
-        return {
-          proposal,
-          createdIssueKeys: [],
-          alreadyCreatedIssueKeys: priorRecord.issueKeys,
-          failedTasks: [],
-        };
-      }
-    }
+      explicitTaskIds ??
+      proposal.tasks
+        .filter(
+          (t) =>
+            t.approvalState === 'APPROVED' ||
+            t.approvalState === 'CREATED' ||
+            t.approvalState === 'FAILED'
+        )
+        .map((t) => t.id);
 
     if (requestedIds.length === 0) {
       throw new PartscopeError(
@@ -463,11 +645,44 @@ export class RemediationService {
       );
     }
 
+    if (idempotencyKey) {
+      const priorRecord = await this.remediationRepo.getIdempotencyRecord(
+        proposal.id,
+        idempotencyKey
+      );
+      if (priorRecord) {
+        const expectedFingerprint = [...requestedIds].sort().join(',');
+        if (priorRecord.fingerprint !== expectedFingerprint) {
+          throw new PartscopeError(
+            'CONFLICT',
+            'Idempotency key was already used with a different set of remediation tasks.'
+          );
+        }
+        const storedKeys = new Set(
+          proposal.tasks
+            .map((t) => t.jiraIssueKey)
+            .filter((k): k is string => Boolean(k))
+        );
+        const allKeysConsistent = priorRecord.issueKeys.every((k) =>
+          storedKeys.has(k)
+        );
+        if (allKeysConsistent) {
+          return {
+            proposal,
+            createdIssueKeys: [],
+            alreadyCreatedIssueKeys: priorRecord.issueKeys,
+            failedTasks: [],
+          };
+        }
+      }
+    }
+
     const createdIssueKeys: string[] = [];
     const alreadyCreatedIssueKeys: string[] = [];
     const failedTasks: CreateRemediationResponse['failedTasks'] = [];
 
     const nextTasks = [...proposal.tasks];
+    let currentProposal: RemediationProposal = proposal;
 
     for (const taskId of requestedIds) {
       const idx = nextTasks.findIndex((t) => t.id === taskId);
@@ -485,7 +700,12 @@ export class RemediationService {
           description: task.description,
           issueType: task.issueType,
           priority: task.priority,
-          labels: ['partscope', `change-${proposal.changeId.toLowerCase()}`],
+          labels: [
+            'partscope',
+            formatJiraLabel(`partscope-change-${proposal.changeId}`),
+            formatJiraLabel(`partscope-prop-${proposal.id}`),
+            formatJiraLabel(`partscope-task-${task.id}`),
+          ],
         });
 
         createdIssueKeys.push(created.key);
@@ -496,6 +716,14 @@ export class RemediationService {
           jiraIssueUrl: created.url,
           lastError: null,
         };
+
+        currentProposal = {
+          ...currentProposal,
+          status: computeProposalBatchStatus(nextTasks, failedTasks.length > 0),
+          updatedAt: new Date().toISOString(),
+          tasks: [...nextTasks],
+        };
+        await this.remediationRepo.save(currentProposal);
       } catch (err) {
         const code =
           err instanceof PartscopeError ? err.code : ('JIRA_API_ERROR' as const);
@@ -507,33 +735,24 @@ export class RemediationService {
           approvalState: 'FAILED',
           lastError: message,
         };
+
+        currentProposal = {
+          ...currentProposal,
+          status: computeProposalBatchStatus(nextTasks, true),
+          updatedAt: new Date().toISOString(),
+          tasks: [...nextTasks],
+        };
+        await this.remediationRepo.save(currentProposal);
       }
     }
 
-    const approvedOrDone = nextTasks.filter(
-      (t) => t.approvalState !== 'REJECTED' && t.approvalState !== 'PROPOSED'
-    );
-    const createdCount = approvedOrDone.filter(
-      (t) => t.approvalState === 'CREATED'
-    ).length;
-
-    let nextStatus = proposal.status;
-    if (failedTasks.length === 0 && createdCount === approvedOrDone.length) {
-      nextStatus = 'CREATED';
-    } else if (createdCount > 0 && failedTasks.length > 0) {
-      nextStatus = 'PARTIALLY_CREATED';
-    } else if (failedTasks.length > 0 && createdCount === 0) {
-      nextStatus = 'FAILED';
-    }
-
+    const finalStatus = computeProposalBatchStatus(nextTasks, failedTasks.length > 0);
     const updatedProposal: RemediationProposal = {
-      ...proposal,
-      status: nextStatus,
+      ...currentProposal,
+      status: finalStatus,
       updatedAt: new Date().toISOString(),
       tasks: nextTasks,
     };
-
-    await this.remediationRepo.save(updatedProposal);
 
     const allCreatedKeys = [
       ...new Set(
@@ -543,15 +762,13 @@ export class RemediationService {
       ),
     ];
 
-    if (input.idempotencyKey?.trim() && failedTasks.length === 0) {
-      await this.remediationRepo.saveIdempotencyRecord(
-        proposal.id,
-        input.idempotencyKey.trim(),
-        {
-          fingerprint: [...requestedIds].sort().join(','),
-          issueKeys: [...alreadyCreatedIssueKeys, ...createdIssueKeys],
-        }
-      );
+    if (idempotencyKey && failedTasks.length === 0) {
+      await this.remediationRepo.saveWithIdempotency(updatedProposal, idempotencyKey, {
+        fingerprint: [...requestedIds].sort().join(','),
+        issueKeys: [...alreadyCreatedIssueKeys, ...createdIssueKeys],
+      });
+    } else {
+      await this.remediationRepo.save(updatedProposal);
     }
 
     const assessment = await this.assessmentService.getAssessment(proposal.changeId);
@@ -559,10 +776,10 @@ export class RemediationService {
       ...assessment,
       createdJiraIssueKeys: allCreatedKeys,
       approvalStatus:
-        nextStatus === 'CREATED' ? 'REMEDIATION_CREATED' : assessment.approvalStatus,
+        finalStatus === 'CREATED' ? 'REMEDIATION_CREATED' : assessment.approvalStatus,
     });
 
-    if (nextStatus === 'CREATED') {
+    if (finalStatus === 'CREATED') {
       await this.changeService.updateStatus(proposal.changeId, 'REMEDIATION_CREATED');
     }
 

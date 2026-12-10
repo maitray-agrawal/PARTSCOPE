@@ -13,7 +13,7 @@ import type {
   RegisterChangeRequest,
 } from '../../shared/api';
 import { RovoIntegrationService } from '../../rovo/RovoIntegrationService';
-import { errorResponse, okResponse } from '../errors';
+import { errorResponse, okResponse, PartscopeError } from '../errors';
 import { AssessmentRepository } from '../repositories/AssessmentRepository';
 import { ChangeRepository } from '../repositories/ChangeRepository';
 import { GraphRepository } from '../repositories/GraphRepository';
@@ -79,6 +79,26 @@ export interface ResolverRequest<TPayload> {
   context?: ResolverContext;
 }
 
+function requirePayloadObject(req: unknown): Record<string, unknown> {
+  if (!req || typeof req !== 'object') {
+    throw new PartscopeError('VALIDATION_ERROR', 'Malformed resolver request.');
+  }
+  const payload = (req as { payload?: unknown }).payload;
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    throw new PartscopeError(
+      'VALIDATION_ERROR',
+      'Request payload must be a JSON object.'
+    );
+  }
+  return payload as Record<string, unknown>;
+}
+
+function getCallerAccountId(req: unknown): string {
+  if (!req || typeof req !== 'object') return '';
+  const ctx = (req as { context?: { accountId?: unknown } }).context;
+  return typeof ctx?.accountId === 'string' ? ctx.accountId.trim() : '';
+}
+
 export function createPartscopeHandlers(container: PartscopeContainer) {
   return {
     [RESOLVER_OPERATIONS.GET_HEALTH]: async () => {
@@ -103,9 +123,10 @@ export function createPartscopeHandlers(container: PartscopeContainer) {
       req: ResolverRequest<RegisterChangeRequest>
     ) => {
       try {
+        const payload = requirePayloadObject(req) as unknown as RegisterChangeRequest;
         const change = await container.changeService.registerChange(
-          req.payload,
-          req.context?.accountId
+          payload,
+          getCallerAccountId(req) || undefined
         );
         return okResponse({ change });
       } catch (err) {
@@ -117,8 +138,9 @@ export function createPartscopeHandlers(container: PartscopeContainer) {
       req: ResolverRequest<GetChangeRequest>
     ) => {
       try {
+        const payload = requirePayloadObject(req);
         const change = await container.changeService.getChange(
-          req.payload?.changeId
+          payload.changeId as string
         );
         return okResponse({ change });
       } catch (err) {
@@ -139,8 +161,9 @@ export function createPartscopeHandlers(container: PartscopeContainer) {
       req: ResolverRequest<AnalyzeChangeRequest>
     ) => {
       try {
+        const payload = requirePayloadObject(req);
         const result = await container.assessmentService.analyzeChange(
-          req.payload?.changeId
+          payload.changeId as string
         );
         return okResponse(result);
       } catch (err) {
@@ -152,8 +175,9 @@ export function createPartscopeHandlers(container: PartscopeContainer) {
       req: ResolverRequest<GetAssessmentRequest>
     ) => {
       try {
+        const payload = requirePayloadObject(req);
         const assessment = await container.assessmentService.getAssessment(
-          req.payload?.changeId
+          payload.changeId as string
         );
         return okResponse({ assessment });
       } catch (err) {
@@ -165,9 +189,10 @@ export function createPartscopeHandlers(container: PartscopeContainer) {
       req: ResolverRequest<GetEvidenceRequest>
     ) => {
       try {
+        const payload = requirePayloadObject(req);
         const evidence = await container.assessmentService.getEvidence(
-          req.payload?.changeId,
-          req.payload?.evidenceIds
+          payload.changeId as string,
+          payload.evidenceIds as string[] | undefined
         );
         return okResponse(evidence);
       } catch (err) {
@@ -179,9 +204,8 @@ export function createPartscopeHandlers(container: PartscopeContainer) {
       req: ResolverRequest<ProposeRemediationRequest>
     ) => {
       try {
-        const proposal = await container.remediationService.proposeRemediation(
-          req.payload
-        );
+        const payload = requirePayloadObject(req) as unknown as ProposeRemediationRequest;
+        const proposal = await container.remediationService.proposeRemediation(payload);
         return okResponse({ proposal });
       } catch (err) {
         return errorResponse(err);
@@ -192,9 +216,10 @@ export function createPartscopeHandlers(container: PartscopeContainer) {
       req: ResolverRequest<RecordRemediationDecisionRequest>
     ) => {
       try {
+        const payload = requirePayloadObject(req) as unknown as RecordRemediationDecisionRequest;
         const proposal = await container.remediationService.recordDecision(
-          req.payload,
-          req.context?.accountId ?? ''
+          payload,
+          getCallerAccountId(req)
         );
         return okResponse({ proposal });
       } catch (err) {
@@ -206,9 +231,10 @@ export function createPartscopeHandlers(container: PartscopeContainer) {
       req: ResolverRequest<CreateRemediationRequest>
     ) => {
       try {
+        const payload = requirePayloadObject(req) as unknown as CreateRemediationRequest;
         const result = await container.remediationService.createRemediation(
-          req.payload,
-          req.context?.accountId ?? ''
+          payload,
+          getCallerAccountId(req)
         );
         return okResponse(result);
       } catch (err) {
@@ -220,8 +246,9 @@ export function createPartscopeHandlers(container: PartscopeContainer) {
       req: ResolverRequest<InvestigateChangeRequest>
     ) => {
       try {
+        const payload = requirePayloadObject(req);
         const investigation = await container.rovoService.getAssessmentContext(
-          req.payload?.changeId
+          payload.changeId as string
         );
         return okResponse(investigation);
       } catch (err) {

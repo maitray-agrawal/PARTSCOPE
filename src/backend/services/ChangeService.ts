@@ -3,6 +3,10 @@ import type { EngineeringChange, EngineeringChangeStatus } from '../../shared/ty
 import { PartscopeError } from '../errors';
 import { ChangeRepository } from '../repositories/ChangeRepository';
 
+const MAX_SHORT_FIELD = 128;
+const MAX_SUMMARY_LENGTH = 2000;
+const PROJECT_KEY_REGEX = /^[A-Z][A-Z0-9_]{0,19}$/;
+
 function sanitizeIdPart(value: string): string {
   return value
     .trim()
@@ -18,11 +22,22 @@ export class ChangeService {
     input: RegisterChangeRequest,
     callerAccountId?: string
   ): Promise<EngineeringChange> {
-    if (!input || typeof input !== 'object') {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) {
       throw new PartscopeError(
         'VALIDATION_ERROR',
         'Request payload must be a JSON object.'
       );
+    }
+
+    const raw = input as unknown as Record<string, unknown>;
+    const forbidden = ['accountId', 'createdBy', 'status', 'id', 'createdAt', 'updatedAt'];
+    for (const field of forbidden) {
+      if (field in raw) {
+        throw new PartscopeError(
+          'VALIDATION_ERROR',
+          `Field "${field}" is server-managed and cannot be supplied by client.`
+        );
+      }
     }
 
     const changeReference =
@@ -35,8 +50,19 @@ export class ChangeService {
         ? input.proposedComponentId.trim()
         : '';
     const summary = typeof input.summary === 'string' ? input.summary.trim() : '';
+
+    if (
+      input.projectKey !== undefined &&
+      typeof input.projectKey !== 'string'
+    ) {
+      throw new PartscopeError(
+        'VALIDATION_ERROR',
+        'projectKey must be a string when provided.'
+      );
+    }
+
     const projectKey =
-      typeof input.projectKey === 'string'
+      typeof input.projectKey === 'string' && input.projectKey.trim()
         ? input.projectKey.trim().toUpperCase()
         : undefined;
 
@@ -44,6 +70,26 @@ export class ChangeService {
       throw new PartscopeError(
         'VALIDATION_ERROR',
         'changeReference, supplier, oldComponentId, proposedComponentId, and summary are required.'
+      );
+    }
+
+    if (
+      changeReference.length > MAX_SHORT_FIELD ||
+      supplier.length > MAX_SHORT_FIELD ||
+      oldComponentId.length > MAX_SHORT_FIELD ||
+      proposedComponentId.length > MAX_SHORT_FIELD ||
+      summary.length > MAX_SUMMARY_LENGTH
+    ) {
+      throw new PartscopeError(
+        'VALIDATION_ERROR',
+        'One or more registration fields exceed allowed maximum length.'
+      );
+    }
+
+    if (projectKey && !PROJECT_KEY_REGEX.test(projectKey)) {
+      throw new PartscopeError(
+        'VALIDATION_ERROR',
+        `Invalid projectKey "${projectKey}".`
       );
     }
 
@@ -78,9 +124,9 @@ export class ChangeService {
   }
 
   public async getChange(changeId: string): Promise<EngineeringChange> {
-    const trimmed = changeId?.trim();
-    if (!trimmed) {
-      throw new PartscopeError('VALIDATION_ERROR', 'changeId is required.');
+    const trimmed = typeof changeId === 'string' ? changeId.trim() : '';
+    if (!trimmed || trimmed.length > MAX_SHORT_FIELD) {
+      throw new PartscopeError('VALIDATION_ERROR', 'Valid changeId is required.');
     }
 
     const change = await this.changeRepo.findById(trimmed);
