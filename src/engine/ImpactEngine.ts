@@ -19,6 +19,38 @@ export interface ImpactTraversalResult {
   cyclesDetected: string[];
 }
 
+export interface ImpactTraversalMetrics {
+  nodeCount: number;
+  edgeCount: number;
+  traversalStates: number;
+  findingCount: number;
+  totalAlternatePathCount: number;
+  limitReached: boolean;
+}
+
+export class ImpactTraversalLimitError extends Error {
+  public readonly maxStates: number;
+  public readonly observedStates: number;
+  public readonly rootComponentId: string;
+  public readonly partialFindingsCount: number;
+
+  constructor(params: {
+    maxStates: number;
+    observedStates: number;
+    rootComponentId: string;
+    partialFindingsCount: number;
+  }) {
+    super(
+      `Impact traversal exceeded the limit of ${params.maxStates} path states; assessment is incomplete.`
+    );
+    this.name = 'ImpactTraversalLimitError';
+    this.maxStates = params.maxStates;
+    this.observedStates = params.observedStates;
+    this.rootComponentId = params.rootComponentId;
+    this.partialFindingsCount = params.partialFindingsCount;
+  }
+}
+
 interface TraversalState {
   nodeId: string;
   depth: number;
@@ -42,7 +74,7 @@ interface AccumulatedNodeRecord {
 
 // Exact simple-path enumeration can grow exponentially on dense graphs. Fail
 // explicitly instead of returning a silently incomplete impact assessment.
-const MAX_TRAVERSAL_STATES = 100_000;
+export const MAX_TRAVERSAL_STATES = 100_000;
 
 function combinePathClassification(
   current: RelationshipClassification,
@@ -85,6 +117,16 @@ export class ImpactEngine {
     dataset: DependencyDataset,
     rootComponentIdOrCode: string
   ): ImpactTraversalResult {
+    return this.traverseWithMetrics(dataset, rootComponentIdOrCode).result;
+  }
+
+  public traverseWithMetrics(
+    dataset: DependencyDataset,
+    rootComponentIdOrCode: string
+  ): {
+    result: ImpactTraversalResult;
+    metrics: ImpactTraversalMetrics;
+  } {
     const nodeById = new Map<string, ImpactNode>();
     const nodeByCode = new Map<string, ImpactNode>();
 
@@ -194,7 +236,12 @@ export class ImpactEngine {
         }
 
         if (queue.length >= MAX_TRAVERSAL_STATES) {
-          throw new Error(`Impact traversal exceeded the limit of ${MAX_TRAVERSAL_STATES} path states; assessment is incomplete.`);
+          throw new ImpactTraversalLimitError({
+            maxStates: MAX_TRAVERSAL_STATES,
+            observedStates: queue.length,
+            rootComponentId: rootNode.id,
+            partialFindingsCount: findingsMap.size,
+          });
         }
         queue.push({
           nodeId: targetNode.id,
@@ -253,11 +300,26 @@ export class ImpactEngine {
       };
     });
 
+    const totalAlternatePathCount = findings.reduce(
+      (sum, f) => sum + f.alternatePathCount,
+      0
+    );
+
     return {
-      rootNode,
-      findings,
-      warnings: [...warnings].sort(),
-      cyclesDetected: [...cyclesDetected].sort(),
+      result: {
+        rootNode,
+        findings,
+        warnings: [...warnings].sort(),
+        cyclesDetected: [...cyclesDetected].sort(),
+      },
+      metrics: {
+        nodeCount: dataset.nodes.length,
+        edgeCount: dataset.dependencies.length,
+        traversalStates: queue.length,
+        findingCount: findings.length,
+        totalAlternatePathCount,
+        limitReached: false,
+      },
     };
   }
 }

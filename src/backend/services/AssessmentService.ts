@@ -1,4 +1,8 @@
-import { EvidenceService, ImpactEngine } from '../../engine/index';
+import {
+  EvidenceService,
+  ImpactEngine,
+  ImpactTraversalLimitError,
+} from '../../engine/index';
 import {
   EVIDENCE_STATUSES,
   IMPACT_NODE_TYPES,
@@ -76,7 +80,21 @@ export class AssessmentService {
         change.proposedComponentId
       );
 
-    const traversal = this.impactEngine.traverse(dataset, rootComponent.id);
+    let traversal: ReturnType<ImpactEngine['traverse']>;
+    try {
+      traversal = this.impactEngine.traverse(dataset, rootComponent.id);
+    } catch (err) {
+      if (err instanceof ImpactTraversalLimitError) {
+        throw new PartscopeError('TRAVERSAL_LIMIT_EXCEEDED', err.message, {
+          assessmentIncomplete: true,
+          maxStates: err.maxStates,
+          observedStates: err.observedStates,
+          rootComponentId: err.rootComponentId,
+          partialFindingsCount: err.partialFindingsCount,
+        });
+      }
+      throw err;
+    }
     const evaluated = this.evidenceService.evaluate(
       traversal.findings,
       dataset.evidence

@@ -51,3 +51,6 @@ jobs:
 
       - name: Run production build
         run: npm run build
+
+      - name: Run pinned Forge lint
+        run: npx --yes @forge/cli@16.1.0 lint
