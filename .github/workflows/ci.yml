@@ -52,5 +52,10 @@ jobs:
       - name: Run production build
         run: npm run build
 
+      - name: Configure Forge CLI for CI
+        run: npx --yes @forge/cli@16.1.0 settings set usage-analytics false
+
       - name: Run pinned Forge lint
+        env:
+          FORGE_NON_INTERACTIVE: "on"
         run: npx --yes @forge/cli@16.1.0 lint
