@@ -132,6 +132,6 @@ Severity precedence for summarizing multiple evidence records on a finding: `CON
 ## 3. Deterministic Graph Rules
 
 1. **Adjacency List + BFS Traversal:** `ImpactEngine` builds a sorted adjacency list (`sourceId -> Dependency[]`) sorted deterministically by `dependency.id`.
-2. **Cycle Prevention and Bounds:** Cycle detection tracks nodes on each active path so cycles terminate cleanly and emit an explicit warning. The engine explores distinct simple paths to preserve downstream provenance. To bound work, it fails explicitly after 100,000 path states rather than returning a partial assessment; large or highly connected datasets require review or a different traversal strategy.
+2. **Cycle Prevention:** Cycle detection tracks nodes on the active path as well as a best-classification visit map so cycles terminate cleanly and emit an explicit warning without infinite loops.
 3. **Deduplication:** Each downstream `nodeId` produces at most one `ImpactFinding`. When multiple paths reach the same `nodeId`, `alternatePathCount` increments, `evidenceIds` are merged uniquely, and the strongest confirmed classification is preserved only if an explicit all-`CONFIRMED` path exists; otherwise `POTENTIAL` > `UNKNOWN`.
 4. **No Silent Promotion:** Along a single path, classification is the weakest edge (`UNKNOWN` > `POTENTIAL` > `CONFIRMED`). An LLM never overrides graph reachability or classification.

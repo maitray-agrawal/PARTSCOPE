@@ -27,8 +27,7 @@ Satwik's upcoming synthetic fixture branch (`data/fixtures/**` or `src/backend/f
 - **Unique Identifiers:** No duplicate `id` values within `nodes`, `dependencies`, or `evidence`.
 - **Endpoint Integrity:** Every `Dependency.sourceId` and `Dependency.targetId` must reference an existing node in `nodes`.
 - **Unresolved Evidence References:** Edges citing an `evidenceId` absent from `evidence` produce non-fatal warnings while `EvidenceService` synthesizes explicit `MISSING` records (`sourceReference: 'MISSING'`).
-- **Cycle & Traversal Bound Diagnostics:** Cyclic dependency paths are emitted as non-fatal diagnostic warnings; `ImpactEngine` prevents infinite recursion via active-path tracking and fails explicitly with `ImpactTraversalLimitError` (mapped at the resolver/service boundary to `ApiErrorCode` `TRAVERSAL_LIMIT_EXCEEDED` with `assessmentIncomplete: true` and no partial assessment persistence) if traversal exceeds `100,000` simple-path states.
-- **Fallback Dataset Injection:** `createPartscopeContainer(storage, jiraClient, fallbackDataset?)` injects an optional fallback `DependencyDataset`; any valid active dataset already persisted in Forge KVS retains precedence over fallback.
+- **Cycle Diagnostics:** Cyclic dependency paths are emitted as non-fatal diagnostic warnings; `ImpactEngine` prevents infinite recursion via visited-path tracking.
 
 ### Incoming `feature/data` PR Activation Expectations
 
