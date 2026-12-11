@@ -1,0 +1,37 @@
+{
+  "datasetId": "partscope-p204-external-v1",
+  "version": "1.0.0",
+  "nodes": [
+    {"id":"COMP-P-204","code":"P-204","name":"Discontinued connector","type":"COMPONENT","revision":"B"},
+    {"id":"COMP-P-204B","code":"P-204B","name":"Proposed connector replacement","type":"COMPONENT","revision":"A","description":"Proposed only; engineering validation is required."},
+    {"id":"COMP-H-410","code":"H-410","name":"Wiring harness","type":"COMPONENT","revision":"D"},
+    {"id":"VAR-EV-SEDAN","code":"VAR-EV-S1","name":"Synthetic EV Sedan","type":"VEHICLE_VARIANT"},
+    {"id":"VAR-HYBRID-SUV","code":"VAR-HEV-X3","name":"Synthetic Hybrid SUV","type":"VEHICLE_VARIANT"},
+    {"id":"VAR-FLEET-VAN","code":"VAR-VAN-C2","name":"Synthetic Fleet Van","type":"VEHICLE_VARIANT"},
+    {"id":"SPEC-HV-012","code":"SPEC-HV-012","name":"Connector environmental specification","type":"SPECIFICATION","revision":"4.2"},
+    {"id":"VAL-THERM-09","code":"VAL-THERM-09","name":"Thermal shock validation","type":"VALIDATION_PROCEDURE","revision":"3"},
+    {"id":"VAL-LATCH-10","code":"VAL-LATCH-10","name":"Latch retention validation","type":"VALIDATION_PROCEDURE","revision":"1"},
+    {"id":"QI-2026-07","code":"QI-2026-07","name":"Open latch fatigue investigation","type":"QUALITY_INVESTIGATION","revision":"Open"},
+    {"id":"COMP-P-999","code":"P-999","name":"Isolated bracket clip","type":"COMPONENT","revision":"A"}
+  ],
+  "dependencies": [
+    {"id":"DEP-01","sourceId":"COMP-P-204","targetId":"COMP-H-410","relationType":"USED_IN","classification":"CONFIRMED","evidenceIds":["EV-BOM-101"]},
+    {"id":"DEP-02","sourceId":"COMP-H-410","targetId":"VAR-EV-SEDAN","relationType":"USED_IN","classification":"CONFIRMED","evidenceIds":["EV-BOM-102"]},
+    {"id":"DEP-03","sourceId":"COMP-P-204","targetId":"VAR-HYBRID-SUV","relationType":"USED_IN","classification":"CONFIRMED","evidenceIds":["EV-BOM-101"]},
+    {"id":"DEP-04","sourceId":"COMP-H-410","targetId":"VAR-FLEET-VAN","relationType":"USED_IN","classification":"POTENTIAL","evidenceIds":["EV-OLD-301"],"rationale":"Superseded carry-over matrix requires confirmation."},
+    {"id":"DEP-05","sourceId":"COMP-P-204","targetId":"SPEC-HV-012","relationType":"GOVERNED_BY","classification":"CONFIRMED","evidenceIds":["EV-SPEC-201","EV-CONFLICT-401"]},
+    {"id":"DEP-06","sourceId":"SPEC-HV-012","targetId":"VAL-THERM-09","relationType":"VALIDATED_BY","classification":"CONFIRMED","evidenceIds":["EV-MISSING-501"]},
+    {"id":"DEP-07","sourceId":"COMP-P-204","targetId":"QI-2026-07","relationType":"INVESTIGATED_IN","classification":"UNKNOWN","evidenceIds":["EV-UNRESOLVED-701"],"rationale":"The possible investigation link remains unverified."},
+    {"id":"DEP-08","sourceId":"COMP-H-410","targetId":"SPEC-HV-012","relationType":"GOVERNED_BY","classification":"CONFIRMED","evidenceIds":["EV-SPEC-201"]},
+    {"id":"DEP-09","sourceId":"SPEC-HV-012","targetId":"VAL-LATCH-10","relationType":"VALIDATED_BY","classification":"CONFIRMED","evidenceIds":["EV-LATCH-601"]}
+  ],
+  "evidence": [
+    {"id":"EV-BOM-101","title":"Synthetic connector allocation","sourceReference":"SYN-BOM-101","sourceType":"BOM_RECORD","revision":"8","status":"CURRENT","reviewDate":"2026-10-15","summary":"Connector allocation to harness and SUV."},
+    {"id":"EV-BOM-102","title":"Synthetic sedan harness release","sourceReference":"SYN-BOM-102","sourceType":"BOM_RECORD","revision":"5","status":"CURRENT","reviewDate":"2026-11-01","summary":"Harness allocation to sedan."},
+    {"id":"EV-SPEC-201","title":"Synthetic environmental specification","sourceReference":"SYN-SPEC-201","sourceType":"ENGINEERING_SPEC","revision":"4.2","status":"CURRENT","reviewDate":"2026-09-20","summary":"Synthetic thermal and latch requirements."},
+    {"id":"EV-OLD-301","title":"Synthetic fleet carry-over matrix","sourceReference":"SYN-BOM-301","sourceType":"BOM_RECORD","revision":"1","status":"OUTDATED","reviewDate":"2025-04-12","summary":"Superseded fleet allocation requires review."},
+    {"id":"EV-CONFLICT-401","title":"Synthetic replacement datasheet","sourceReference":"SYN-PCN-401","sourceType":"SUPPLIER_NOTICE","revision":"0.9","status":"CONFLICTING","reviewDate":"2026-11-28","summary":"Proposed replacement thermal rating conflicts with the specification.","conflictingWithIds":["EV-SPEC-201"]},
+    {"id":"EV-MISSING-501","title":"Replacement thermal test report","sourceReference":"SYN-TEST-501","sourceType":"TEST_REPORT","revision":"N/A","status":"MISSING","reviewDate":null,"summary":"No completed replacement thermal test report is available."},
+    {"id":"EV-LATCH-601","title":"Synthetic latch validation procedure","sourceReference":"SYN-TEST-601","sourceType":"TEST_REPORT","revision":"1","status":"CURRENT","reviewDate":"2026-11-15","summary":"Procedure covers latch retention; replacement results remain unverified."}
+  ]
+}

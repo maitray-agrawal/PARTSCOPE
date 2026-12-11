@@ -19,6 +19,7 @@ import { ChangeRepository } from '../repositories/ChangeRepository';
 import { GraphRepository } from '../repositories/GraphRepository';
 import { RemediationRepository } from '../repositories/RemediationRepository';
 import type { StorageAdapter } from '../repositories/StorageAdapter';
+import type { DependencyDataset } from '../../shared/types';
 import { AssessmentService } from '../services/AssessmentService';
 import { ChangeService } from '../services/ChangeService';
 import { ComponentService } from '../services/ComponentService';
@@ -35,10 +36,11 @@ export interface PartscopeContainer {
 
 export function createPartscopeContainer(
   storage: StorageAdapter,
-  jiraClient: JiraClient
+  jiraClient: JiraClient,
+  fallbackDataset?: DependencyDataset
 ): PartscopeContainer {
   const changeRepo = new ChangeRepository(storage);
-  const graphRepo = new GraphRepository(storage);
+  const graphRepo = new GraphRepository(storage, fallbackDataset);
   const assessmentRepo = new AssessmentRepository(storage);
   const remediationRepo = new RemediationRepository(storage);
 

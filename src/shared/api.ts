@@ -16,6 +16,7 @@ export type ApiErrorCode =
   | 'JIRA_API_ERROR'
   | 'STORAGE_ERROR'
   | 'CONFLICT'
+  | 'TRAVERSAL_LIMIT_EXCEEDED'
   | 'ROVO_UNAVAILABLE'
   | 'INTERNAL_ERROR';
 
