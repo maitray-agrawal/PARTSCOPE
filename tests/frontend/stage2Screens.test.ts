@@ -146,7 +146,7 @@ describe('Stage 2 App shell, Engineering Cockpit, and Change Registration', () =
     expect(html).toContain('Mode: MOCK');
     expect(html).toContain('Engineering Cockpit');
     expect(html).toContain('Register Change');
-    expect(html).toContain('decision support');
+    expect(html).toContain('Decision support only');
   });
 
   it('derives Engineering Cockpit counts and Jira remediation keys from provided data', () => {
@@ -307,18 +307,31 @@ describe('Stage 2 App shell, Engineering Cockpit, and Change Registration', () =
       summary: 'Isolated bracket check',
     });
 
-    // Service VALIDATION_ERROR is returned cleanly
+    // Service VALIDATION_ERROR (e.g., non-COMPONENT node) is returned cleanly
     const mockSvc = createMockService({ delayMs: 0 });
     const backendValidation = await submitChangeRegistration(mockSvc, {
+      supplier: 'Kestrel Connect Systems',
+      changeReference: 'PCN-2026-VAL-ERR',
+      oldComponentId: 'SPEC-HV-012',
+      proposedComponentId: 'P-204B',
+      summary: 'Non-component old part check',
+    });
+    expect(backendValidation.kind).toBe('error');
+    if (backendValidation.kind === 'error') {
+      expect(backendValidation.error.code).toBe('VALIDATION_ERROR');
+    }
+
+    // Service CONFLICT (duplicate reference) is returned cleanly
+    const backendConflict = await submitChangeRegistration(mockSvc, {
       supplier: 'Kestrel Connect Systems',
       changeReference: 'PCN-2026-P204B',
       oldComponentId: 'P-204',
       proposedComponentId: 'P-204B',
       summary: 'Duplicate reference check',
     });
-    expect(backendValidation.kind).toBe('error');
-    if (backendValidation.kind === 'error') {
-      expect(backendValidation.error.code).toBe('CONFLICT');
+    expect(backendConflict.kind).toBe('error');
+    if (backendConflict.kind === 'error') {
+      expect(backendConflict.error.code).toBe('CONFLICT');
     }
   });
 });
