@@ -162,7 +162,10 @@ function computeSummaryCounts(
   };
 }
 
-function buildAssessmentFromDataset(change: EngineeringChange): Assessment {
+function buildAssessmentFromDataset(
+  change: EngineeringChange,
+  existing?: Assessment
+): Assessment {
   const nodeMap = new Map<string, ImpactNode>(
     MOCK_DEPENDENCY_DATASET.nodes.map((n) => [n.id, n])
   );
@@ -332,15 +335,19 @@ function buildAssessmentFromDataset(change: EngineeringChange): Assessment {
   }
 
   return {
-    id: `ASM-${change.id}`,
+    id: existing?.id ?? `ASM-${change.id}`,
     changeId: change.id,
     rootComponentId: change.oldComponentId,
     analyzedAt: new Date().toISOString(),
     findings,
     evidence,
     summaryCounts,
-    approvalStatus: 'PENDING',
-    createdJiraIssueKeys: [],
+    approvalStatus: existing?.approvalStatus ?? 'PENDING',
+    ...(existing?.approvedBy ? { approvedBy: existing.approvedBy } : {}),
+    ...(existing?.approvedAt ? { approvedAt: existing.approvedAt } : {}),
+    createdJiraIssueKeys: existing?.createdJiraIssueKeys
+      ? [...existing.createdJiraIssueKeys]
+      : [],
     warnings,
   };
 }
@@ -683,11 +690,11 @@ export function createMockService(
       if (!change) {
         return fail('NOT_FOUND', `Engineering change '${changeId}' not found.`);
       }
-      const assessment = buildAssessmentFromDataset(change);
-      change.status =
-        proposals.has(change.id) && change.status === 'REMEDIATION_CREATED'
-          ? 'REMEDIATION_CREATED'
-          : 'ANALYZED';
+      const existingAssessment = assessments.get(change.id);
+      const assessment = buildAssessmentFromDataset(change, existingAssessment);
+      change.status = existingAssessment?.createdJiraIssueKeys.length
+        ? 'REMEDIATION_CREATED'
+        : 'ANALYZED';
       change.updatedAt = new Date().toISOString();
       assessments.set(change.id, assessment);
       return ok({ change: clone(change), assessment: clone(assessment) });
