@@ -66,6 +66,40 @@ export function validateChangeRegistration(
   };
 }
 
+export async function submitChangeRegistration(
+  service: PartscopeService,
+  values: ChangeRegistrationValues
+): Promise<
+  | { kind: 'invalid'; errors: ChangeRegistrationErrors }
+  | { kind: 'error'; error: ApiError }
+  | { kind: 'ok'; change: EngineeringChange }
+> {
+  const validation = validateChangeRegistration(values);
+  if (!validation.valid) {
+    return { kind: 'invalid', errors: validation.errors };
+  }
+
+  const res = await service.registerChange({
+    supplier: values.supplier.trim(),
+    changeReference: values.changeReference.trim(),
+    oldComponentId: values.oldComponentId.trim(),
+    proposedComponentId: values.proposedComponentId.trim(),
+    summary: values.summary.trim(),
+  });
+
+  if (!res.ok || !res.data) {
+    return {
+      kind: 'error',
+      error: res.error ?? {
+        code: 'INTERNAL_ERROR',
+        message: 'Unable to register engineering change.',
+      },
+    };
+  }
+
+  return { kind: 'ok', change: res.data.change };
+}
+
 export interface ChangeRegistrationFormProps {
   service: PartscopeService;
   initialValues?: ChangeRegistrationValues;
@@ -117,37 +151,24 @@ export function ChangeRegistrationForm({
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setApiError(null);
+    setSubmitting(true);
+    const result = await submitChangeRegistration(service, values);
+    setSubmitting(false);
 
-    const validation = validateChangeRegistration(values);
-    if (!validation.valid) {
-      setFieldErrors(validation.errors);
+    if (result.kind === 'invalid') {
+      setFieldErrors(result.errors);
       return;
     }
 
     setFieldErrors({});
-    setSubmitting(true);
-    const res = await service.registerChange({
-      supplier: values.supplier.trim(),
-      changeReference: values.changeReference.trim(),
-      oldComponentId: values.oldComponentId.trim(),
-      proposedComponentId: values.proposedComponentId.trim(),
-      summary: values.summary.trim(),
-    });
-    setSubmitting(false);
-
-    if (!res.ok || !res.data) {
-      setApiError(
-        res.error ?? {
-          code: 'INTERNAL_ERROR',
-          message: 'Unable to register engineering change.',
-        }
-      );
+    if (result.kind === 'error') {
+      setApiError(result.error);
       return;
     }
 
-    setRegisteredChange(res.data.change);
+    setRegisteredChange(result.change);
     setAnalysisResult(null);
-    onRegistered?.(res.data.change);
+    onRegistered?.(result.change);
   };
 
   const handleRunImpactAnalysis = async () => {
