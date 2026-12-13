@@ -4,6 +4,8 @@ import type { Assessment, EngineeringChange } from '../../shared/types';
 import { StateBlock } from './components/StateBlock';
 import { ChangeRegistrationForm } from './screens/ChangeRegistrationForm';
 import { EngineeringCockpit } from './screens/EngineeringCockpit';
+import { EvidenceMatrix } from './screens/EvidenceMatrix';
+import { ImpactExplorer } from './screens/ImpactExplorer';
 import {
   DEFAULT_SERVICE_MODE,
   enableHostTheme,
@@ -60,9 +62,13 @@ export function App({
   const [cockpitError, setCockpitError] = useState<ApiError | null>(null);
   const [actionError, setActionError] = useState<ApiError | null>(null);
   const [analyzingChangeId, setAnalyzingChangeId] = useState<string | null>(null);
+  const [evidenceSearchPreset, setEvidenceSearchPreset] = useState<string>('');
 
   const navigate = useCallback((screen: ScreenId) => {
     setActiveScreen(screen);
+    if (screen !== 'evidence') {
+      setEvidenceSearchPreset('');
+    }
     if (typeof window !== 'undefined') {
       window.location.hash = screen;
     }
@@ -273,16 +279,58 @@ export function App({
           />
         )}
 
-        {(activeScreen === 'impact' ||
-          activeScreen === 'evidence' ||
-          activeScreen === 'decision') && (
+        {activeScreen === 'impact' && (
+          <ImpactExplorer
+            key={activeChange?.id ?? 'none'}
+            service={service}
+            change={activeChange}
+            onAssessmentLoaded={(changeId, assessment) => {
+              setAssessmentsByChangeId((prev) => ({
+                ...prev,
+                [changeId]: assessment,
+              }));
+            }}
+            onInspectEvidence={(changeId, finding) => {
+              setSelectedChangeId(changeId);
+              setEvidenceSearchPreset(finding ? finding.node.code : '');
+              setActiveScreen('evidence');
+              if (typeof window !== 'undefined') {
+                window.location.hash = 'evidence';
+              }
+            }}
+            onOpenDecisionRoom={(changeId) => {
+              setSelectedChangeId(changeId);
+              navigate('decision');
+            }}
+          />
+        )}
+
+        {activeScreen === 'evidence' && (
+          <EvidenceMatrix
+            key={`${activeChange?.id ?? 'none'}:${evidenceSearchPreset}`}
+            service={service}
+            change={activeChange}
+            initialFilter={
+              evidenceSearchPreset ? { search: evidenceSearchPreset } : undefined
+            }
+            onAssessmentLoaded={(changeId, assessment) => {
+              setAssessmentsByChangeId((prev) => ({
+                ...prev,
+                [changeId]: assessment,
+              }));
+            }}
+            onBackToImpact={() => navigate('impact')}
+          />
+        )}
+
+        {activeScreen === 'decision' && (
           <StateBlock
             kind="empty"
-            title={`${NAV_ITEMS.find((i) => i.id === activeScreen)?.label} (Stage 3)`}
+            title="Decision Room (Stage 4)"
             message={
               activeChange
-                ? `Selected change: ${activeChange.changeReference} (${activeChange.id}). Full screen implementation is scheduled for Stage 3.`
-                : 'Select a change in Engineering Cockpit. Full screen implementation is scheduled for Stage 3.'
+                ? `Selected change: ${activeChange.changeReference} (${activeChange.id}). Rovo investigation and human-gated Jira remediation approval are scheduled for Stage 4.`
+                : 'Select a change in Engineering Cockpit. Decision Room implementation is scheduled for Stage 4.'
             }
             actionLabel="Back to Engineering Cockpit"
             onAction={() => navigate('cockpit')}
