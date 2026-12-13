@@ -244,7 +244,8 @@ export type EvidenceSortField =
   | 'severity'
   | 'classification'
   | 'nodeCode'
-  | 'sourceReference';
+  | 'sourceReference'
+  | 'revision';
 
 export function buildEvidenceMatrixRows(
   assessment: Assessment
@@ -368,6 +369,8 @@ export function filterAndSortEvidenceRows(
         CLASSIFICATION_PATH_WEAKNESS_RANK[b.classification];
     } else if (sortField === 'sourceReference') {
       cmp = a.sourceReference.localeCompare(b.sourceReference);
+    } else if (sortField === 'revision') {
+      cmp = a.revision.localeCompare(b.revision);
     } else {
       cmp = a.nodeCode.localeCompare(b.nodeCode);
     }
