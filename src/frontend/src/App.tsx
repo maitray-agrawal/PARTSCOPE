@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { ApiError, AppHealthResponse } from '../../shared/api';
 import type { Assessment, EngineeringChange } from '../../shared/types';
 import { StateBlock } from './components/StateBlock';
+import { EngineeringCockpit } from './screens/EngineeringCockpit';
 import {
   DEFAULT_SERVICE_MODE,
   enableHostTheme,
@@ -56,6 +57,8 @@ export function App({
   const [selectedChangeId, setSelectedChangeId] = useState<string | null>(null);
   const [loadingCockpit, setLoadingCockpit] = useState<boolean>(true);
   const [cockpitError, setCockpitError] = useState<ApiError | null>(null);
+  const [actionError, setActionError] = useState<ApiError | null>(null);
+  const [analyzingChangeId, setAnalyzingChangeId] = useState<string | null>(null);
 
   const navigate = useCallback((screen: ScreenId) => {
     setActiveScreen(screen);
@@ -63,6 +66,35 @@ export function App({
       window.location.hash = screen;
     }
   }, []);
+
+  const handleRunAnalysis = useCallback(
+    async (changeId: string) => {
+      setAnalyzingChangeId(changeId);
+      setActionError(null);
+      const res = await service.analyzeChange({ changeId });
+      setAnalyzingChangeId(null);
+      if (!res.ok || !res.data) {
+        setActionError(
+          res.error ?? {
+            code: 'INTERNAL_ERROR',
+            message: 'Impact analysis failed.',
+          }
+        );
+        return;
+      }
+      const updatedChange = res.data.change;
+      const updatedAssessment = res.data.assessment;
+      setChanges((prev) =>
+        prev.map((c) => (c.id === updatedChange.id ? updatedChange : c))
+      );
+      setAssessmentsByChangeId((prev) => ({
+        ...prev,
+        [updatedChange.id]: updatedAssessment,
+      }));
+      setSelectedChangeId(updatedChange.id);
+    },
+    [service]
+  );
 
   const loadWorkspaceData = useCallback(async () => {
     setLoadingCockpit(true);
@@ -196,26 +228,23 @@ export function App({
 
       <main id="main-content" tabIndex={-1}>
         {activeScreen === 'cockpit' && (
-          <section className="ps-card" aria-label="Engineering Cockpit">
-            {loadingCockpit ? (
-              <StateBlock kind="loading" title="Loading Engineering Cockpit…" />
-            ) : cockpitError ? (
-              <StateBlock
-                kind="error"
-                error={cockpitError}
-                actionLabel="Retry"
-                onAction={() => void loadWorkspaceData()}
-              />
-            ) : (
-              <div>
-                <p>Loaded {changes.length} engineering change(s).</p>
-                <p>
-                  Analyzed assessments:{' '}
-                  {Object.values(assessmentsByChangeId).filter(Boolean).length}
-                </p>
-              </div>
-            )}
-          </section>
+          <EngineeringCockpit
+            changes={changes}
+            assessmentsByChangeId={assessmentsByChangeId}
+            selectedChangeId={selectedChangeId}
+            loading={loadingCockpit}
+            error={cockpitError}
+            actionError={actionError}
+            analyzingChangeId={analyzingChangeId}
+            onRegisterChange={() => navigate('register')}
+            onSelectChange={(id) => setSelectedChangeId(id)}
+            onRunAnalysis={(id) => void handleRunAnalysis(id)}
+            onOpenImpact={(id) => {
+              setSelectedChangeId(id);
+              navigate('impact');
+            }}
+            onRetry={() => void loadWorkspaceData()}
+          />
         )}
 
         {activeScreen === 'register' && (
