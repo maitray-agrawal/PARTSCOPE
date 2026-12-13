@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { ApiError, AppHealthResponse } from '../../shared/api';
 import type { Assessment, EngineeringChange } from '../../shared/types';
 import { StateBlock } from './components/StateBlock';
+import { ChangeRegistrationForm } from './screens/ChangeRegistrationForm';
 import { EngineeringCockpit } from './screens/EngineeringCockpit';
 import {
   DEFAULT_SERVICE_MODE,
@@ -248,9 +249,28 @@ export function App({
         )}
 
         {activeScreen === 'register' && (
-          <section className="ps-card" aria-label="Change Registration">
-            <h2>Register Supplier Change</h2>
-          </section>
+          <ChangeRegistrationForm
+            service={service}
+            onRegistered={(change) => {
+              setChanges((prev) => [...prev, change]);
+              setSelectedChangeId(change.id);
+            }}
+            onAnalyzed={(change, assessment) => {
+              setChanges((prev) =>
+                prev.map((c) => (c.id === change.id ? change : c))
+              );
+              setAssessmentsByChangeId((prev) => ({
+                ...prev,
+                [change.id]: assessment,
+              }));
+              setSelectedChangeId(change.id);
+            }}
+            onOpenImpact={(id) => {
+              setSelectedChangeId(id);
+              navigate('impact');
+            }}
+            onBackToCockpit={() => navigate('cockpit')}
+          />
         )}
 
         {(activeScreen === 'impact' ||
