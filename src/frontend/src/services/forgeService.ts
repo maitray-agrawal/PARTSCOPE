@@ -1,6 +1,4 @@
-import { rovo, view } from '@forge/bridge';
 import type { ApiResponse } from '../../../shared/api';
-import { partscopeApi } from '../api/forgeClient';
 import type { PartscopeService } from './partscopeService';
 
 const PARTSCOPE_ROVO_AGENT_KEY = 'partscope-change-analyst';
@@ -19,11 +17,18 @@ function toBridgeFailure<T>(err: unknown): ApiResponse<T> {
   };
 }
 
+/**
+ * Dynamically imports forgeClient only when a Forge resolver call is actually executed.
+ * Prevents @forge/bridge from throwing at module load time in local mock mode or tests.
+ */
 async function safeInvoke<T>(
-  fn: () => Promise<ApiResponse<T>>
+  fn: (
+    api: typeof import('../api/forgeClient').partscopeApi
+  ) => Promise<ApiResponse<T>>
 ): Promise<ApiResponse<T>> {
   try {
-    return await fn();
+    const { partscopeApi } = await import('../api/forgeClient');
+    return await fn(partscopeApi);
   } catch (err: unknown) {
     return toBridgeFailure<T>(err);
   }
@@ -34,25 +39,24 @@ async function safeInvoke<T>(
  */
 export function createForgeService(): PartscopeService {
   return {
-    getHealth: () => safeInvoke(() => partscopeApi.getHealth()),
-    listChanges: () => safeInvoke(() => partscopeApi.listChanges()),
+    getHealth: () => safeInvoke((api) => api.getHealth()),
+    listChanges: () => safeInvoke((api) => api.listChanges()),
     registerChange: (payload) =>
-      safeInvoke(() => partscopeApi.registerChange(payload)),
-    getChange: (payload) => safeInvoke(() => partscopeApi.getChange(payload)),
+      safeInvoke((api) => api.registerChange(payload)),
+    getChange: (payload) => safeInvoke((api) => api.getChange(payload)),
     analyzeChange: (payload) =>
-      safeInvoke(() => partscopeApi.analyzeChange(payload)),
+      safeInvoke((api) => api.analyzeChange(payload)),
     getAssessment: (payload) =>
-      safeInvoke(() => partscopeApi.getAssessment(payload)),
-    getEvidence: (payload) =>
-      safeInvoke(() => partscopeApi.getEvidence(payload)),
+      safeInvoke((api) => api.getAssessment(payload)),
+    getEvidence: (payload) => safeInvoke((api) => api.getEvidence(payload)),
     proposeRemediation: (payload) =>
-      safeInvoke(() => partscopeApi.proposeRemediation(payload)),
+      safeInvoke((api) => api.proposeRemediation(payload)),
     recordRemediationDecision: (payload) =>
-      safeInvoke(() => partscopeApi.recordRemediationDecision(payload)),
+      safeInvoke((api) => api.recordRemediationDecision(payload)),
     createRemediation: (payload) =>
-      safeInvoke(() => partscopeApi.createRemediation(payload)),
+      safeInvoke((api) => api.createRemediation(payload)),
     investigateWithRovo: (payload) =>
-      safeInvoke(() => partscopeApi.investigateWithRovo(payload)),
+      safeInvoke((api) => api.investigateWithRovo(payload)),
   };
 }
 
@@ -62,6 +66,7 @@ export function createForgeService(): PartscopeService {
  */
 export async function enableHostTheme(): Promise<boolean> {
   try {
+    const { view } = await import('@forge/bridge');
     await view.theme.enable();
     return true;
   } catch {
@@ -75,6 +80,7 @@ export async function enableHostTheme(): Promise<boolean> {
  */
 export async function checkRovoEnabled(): Promise<boolean> {
   try {
+    const { rovo } = await import('@forge/bridge');
     return await rovo.isEnabled();
   } catch {
     return false;
@@ -86,6 +92,7 @@ export async function checkRovoEnabled(): Promise<boolean> {
  */
 export async function openPartscopeRovoChat(prompt: string): Promise<boolean> {
   try {
+    const { rovo } = await import('@forge/bridge');
     await rovo.open({
       type: 'forge',
       agentKey: PARTSCOPE_ROVO_AGENT_KEY,

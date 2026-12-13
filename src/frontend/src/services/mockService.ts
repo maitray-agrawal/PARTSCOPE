@@ -383,7 +383,8 @@ function buildRemediationTasks(
     ) {
       const gapDetails = finding.evidenceIds
         .map((id) => evidenceById.get(id))
-        .filter((e): e is Evidence => Boolean(e) && e.status !== 'CURRENT')
+        .filter((e): e is Evidence => Boolean(e))
+        .filter((e) => e.status !== 'CURRENT')
         .map((e) => `${e.sourceReference} (${e.status})`)
         .join(', ');
       tasks.push({
