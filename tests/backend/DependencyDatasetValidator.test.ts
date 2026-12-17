@@ -1,11 +1,25 @@
 import { describe, expect, it } from 'vitest';
-import { DependencyDatasetValidator } from '../../src/engine/DependencyDatasetValidator';
-import { EvidenceService } from '../../src/engine/EvidenceService';
-import { ImpactEngine } from '../../src/engine/ImpactEngine';
+import p204ExternalDataset from '../../data/fixtures/p204-change-dataset.json';
 import { SYNTHETIC_SEED_DATASET } from '../../src/backend/fixtures/syntheticSeed';
 import { GraphRepository } from '../../src/backend/repositories/GraphRepository';
 import { InMemoryStorageAdapter } from '../../src/backend/repositories/InMemoryStorageAdapter';
+import {
+  createPartscopeContainer,
+  createPartscopeHandlers,
+} from '../../src/backend/resolvers/partscopeResolver';
+import type { JiraClient } from '../../src/backend/services/JiraIntegrationService';
+import { DependencyDatasetValidator } from '../../src/engine/DependencyDatasetValidator';
+import { EvidenceService } from '../../src/engine/EvidenceService';
+import { ImpactEngine } from '../../src/engine/ImpactEngine';
+import { RESOLVER_OPERATIONS } from '../../src/shared/constants';
 import type { DependencyDataset } from '../../src/shared/types';
+
+const unusedJira: JiraClient = {
+  createIssue: async () => {
+    throw new Error('Jira should not be invoked during validator tests.');
+  },
+  findIssuesByLabel: async () => [],
+};
 
 function makeMinimalValidDataset(): DependencyDataset {
   return {
@@ -301,5 +315,86 @@ describe('DependencyDatasetValidator & Graph Integrity', () => {
     expect(res.valid).toBe(true);
     expect(res.nodeCount).toBe(count);
     expect(res.dependencyCount).toBe(count - 1);
+  });
+
+  it('validates strict evidence summary and ISO calendar reviewDate rules deterministically', () => {
+    const validNullDate = makeMinimalValidDataset();
+    validNullDate.evidence[0].reviewDate = null;
+    expect(validator.validate(validNullDate).valid).toBe(true);
+
+    const missingSummary = makeMinimalValidDataset();
+    delete (missingSummary.evidence[0] as unknown as Record<string, unknown>).summary;
+    expect(validator.validate(missingSummary).valid).toBe(false);
+
+    const nullSummary = makeMinimalValidDataset();
+    (nullSummary.evidence[0] as unknown as Record<string, unknown>).summary = null;
+    expect(validator.validate(nullSummary).valid).toBe(false);
+
+    const missingReviewDate = makeMinimalValidDataset();
+    delete (missingReviewDate.evidence[0] as unknown as Record<string, unknown>).reviewDate;
+    expect(validator.validate(missingReviewDate).valid).toBe(false);
+
+    const invalidCalendarDate = makeMinimalValidDataset();
+    invalidCalendarDate.evidence[0].reviewDate = '2026-02-30';
+    expect(validator.validate(invalidCalendarDate).valid).toBe(false);
+
+    const nonStringDate = makeMinimalValidDataset();
+    (nonStringDate.evidence[0] as unknown as Record<string, unknown>).reviewDate = 20261001;
+    expect(validator.validate(nonStringDate).valid).toBe(false);
+  });
+
+  it('activates injected fallback dataset on empty KVS while preserving existing stored datasets', async () => {
+    // 1. Fresh empty KVS uses expanded P-204 external fixture
+    const freshStorage = new InMemoryStorageAdapter();
+    const freshContainer = createPartscopeContainer(
+      freshStorage,
+      unusedJira,
+      p204ExternalDataset as DependencyDataset
+    );
+    const freshHandlers = createPartscopeHandlers(freshContainer);
+    const freshHealth = await freshHandlers[RESOLVER_OPERATIONS.GET_HEALTH]();
+    expect(freshHealth.ok).toBe(true);
+    expect(freshHealth.data?.activeDatasetId).toBe('partscope-p204-external-v1');
+    expect(freshHealth.data?.activeDatasetVersion).toBe('1.0.0');
+    expect(freshHealth.data?.datasetValidationStatus).toBe('VALID');
+    expect(freshHealth.data?.datasetNodeCount).toBe(11);
+    expect(freshHealth.data?.datasetDependencyCount).toBe(9);
+    expect(freshHealth.data?.datasetEvidenceCount).toBe(7);
+
+    // 2. Existing valid KVS active dataset takes precedence over fallback without overwriting storage
+    const storedDataset = makeMinimalValidDataset();
+    storedDataset.datasetId = 'stored-custom-dataset';
+    storedDataset.version = '2.1.0';
+    await freshStorage.set('dataset:active', storedDataset);
+
+    const existingHealth = await freshHandlers[RESOLVER_OPERATIONS.GET_HEALTH]();
+    expect(existingHealth.ok).toBe(true);
+    expect(existingHealth.data?.activeDatasetId).toBe('stored-custom-dataset');
+    expect(existingHealth.data?.activeDatasetVersion).toBe('2.1.0');
+    const storedDiag = await freshContainer.componentService.getDatasetDiagnostics();
+    expect(storedDiag.source).toBe('storage');
+
+    // 3. Invalid fallback dataset fails safely without crashing diagnostics
+    const emptyStorage = new InMemoryStorageAdapter();
+    const invalidFallback = makeMinimalValidDataset();
+    invalidFallback.dependencies[0].targetId = 'NO-SUCH-TARGET';
+    const invalidFallbackContainer = createPartscopeContainer(
+      emptyStorage,
+      unusedJira,
+      invalidFallback
+    );
+    const invalidFallbackHandlers = createPartscopeHandlers(invalidFallbackContainer);
+    const invalidDiag =
+      await invalidFallbackContainer.componentService.getDatasetDiagnostics();
+    expect(invalidDiag.source).toBe('fallback');
+    expect(invalidDiag.validation.valid).toBe(false);
+
+    const invalidHealth =
+      await invalidFallbackHandlers[RESOLVER_OPERATIONS.GET_HEALTH]();
+    expect(invalidHealth.ok).toBe(true);
+    expect(invalidHealth.data?.datasetValidationStatus).toBe('INVALID');
+    await expect(
+      invalidFallbackContainer.componentService.getDataset()
+    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
   });
 });

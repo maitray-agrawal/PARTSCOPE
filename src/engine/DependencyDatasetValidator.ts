@@ -162,6 +162,17 @@ export class DependencyDatasetValidator {
           `Evidence "${String(entry.id ?? index)}" is missing required "revision".`
         );
       }
+      if (typeof entry.summary !== 'string') {
+        errors.push(`Evidence "${String(entry.id ?? index)}" must have a string "summary".`);
+      }
+      if (entry.reviewDate !== null && (
+        typeof entry.reviewDate !== 'string' ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(entry.reviewDate) ||
+        !Number.isFinite(Date.parse(entry.reviewDate)) ||
+        new Date(entry.reviewDate).toISOString().slice(0, 10) !== entry.reviewDate
+      )) {
+        errors.push(`Evidence "${String(entry.id ?? index)}" must have an ISO date or null "reviewDate".`);
+      }
       if (
         typeof entry.sourceType !== 'string' ||
         !EVIDENCE_SOURCE_TYPE_SET.has(entry.sourceType)

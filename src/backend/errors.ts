@@ -1,3 +1,4 @@
+import { ImpactTraversalLimitError } from '../engine/ImpactEngine';
 import type { ApiError, ApiErrorCode, ApiResponse } from '../shared/api';
 
 export class PartscopeError extends Error {
@@ -31,6 +32,22 @@ export function okResponse<T>(data: T): ApiResponse<T> {
 export function errorResponse<T = never>(err: unknown): ApiResponse<T> {
   if (err instanceof PartscopeError) {
     return { ok: false, error: err.toApiError() };
+  }
+  if (err instanceof ImpactTraversalLimitError) {
+    return {
+      ok: false,
+      error: {
+        code: 'TRAVERSAL_LIMIT_EXCEEDED',
+        message: err.message,
+        details: {
+          assessmentIncomplete: true,
+          maxStates: err.maxStates,
+          observedStates: err.observedStates,
+          rootComponentId: err.rootComponentId,
+          partialFindingsCount: err.partialFindingsCount,
+        },
+      },
+    };
   }
   if (err instanceof Error) {
     return {

@@ -2,7 +2,8 @@
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "noEmit": false,
-    "rootDir": "src",
+    "lib": ["ES2022"],
+    "rootDir": ".",
     "outDir": "dist/backend",
     "declaration": true
   },
