@@ -25,9 +25,16 @@ export interface JiraIssueMatch {
   url?: string | null;
 }
 
+export interface JiraProjectSummary {
+  id: string;
+  key: string;
+  name: string;
+}
+
 export interface JiraClient {
   createIssue(input: CreateJiraIssueInput): Promise<CreatedJiraIssue>;
   findIssuesByLabel(projectKey: string, label: string): Promise<JiraIssueMatch[]>;
+  verifyProject?(projectKey: string): Promise<JiraProjectSummary>;
 }
 
 export interface JiraHttpResponse {
@@ -40,9 +47,9 @@ export interface JiraHttpResponse {
 export type JiraRequestExecutor = (
   path: ReturnType<typeof route>,
   init: {
-    method: 'POST';
+    method: 'GET' | 'POST';
     headers: Record<string, string>;
-    body: string;
+    body?: string;
   }
 ) => Promise<JiraHttpResponse>;
 
@@ -421,5 +428,102 @@ export class JiraIntegrationService implements JiraClient {
     }
 
     return verifiedMatches;
+  }
+
+  /**
+   * Verifies that the target Jira project exists and is accessible to the active user
+   * via GET /rest/api/3/project/{projectKey} (`read:jira-work` scope).
+   */
+  public async verifyProject(projectKey: string): Promise<JiraProjectSummary> {
+    const validatedProjectKey = validateProjectKey(projectKey);
+
+    let response: JiraHttpResponse;
+    try {
+      response = await this.executeRequest(
+        route`/rest/api/3/project/${validatedProjectKey}`,
+        {
+          method: 'GET',
+          headers: {
+            Accept: 'application/json',
+          },
+        }
+      );
+    } catch (error) {
+      throw new PartscopeError(
+        'JIRA_API_ERROR',
+        `Network or runtime failure verifying Jira project "${validatedProjectKey}".`,
+        { cause: error instanceof Error ? error.message : String(error) }
+      );
+    }
+
+    if (!response.ok) {
+      let bodySnippet = '';
+      try {
+        bodySnippet = sanitizeResponseSnippet(await response.text());
+      } catch {
+        bodySnippet = '';
+      }
+
+      if (response.status === 404) {
+        throw new PartscopeError(
+          'NOT_FOUND',
+          `Jira project "${validatedProjectKey}" does not exist or is not accessible to your account.`,
+          {
+            status: response.status,
+            projectKey: validatedProjectKey,
+            ...(bodySnippet ? { responseSnippet: bodySnippet } : {}),
+          }
+        );
+      }
+
+      if (response.status === 401 || response.status === 403) {
+        throw new PartscopeError(
+          'PERMISSION_DENIED',
+          `Jira rejected access to project "${validatedProjectKey}" with HTTP ${response.status}. Verify Browse Projects permission and read:jira-work scope.`,
+          {
+            status: response.status,
+            projectKey: validatedProjectKey,
+            ...(bodySnippet ? { responseSnippet: bodySnippet } : {}),
+          }
+        );
+      }
+
+      throw new PartscopeError(
+        'JIRA_API_ERROR',
+        `Jira project verification for "${validatedProjectKey}" failed with HTTP ${response.status}.`,
+        {
+          status: response.status,
+          projectKey: validatedProjectKey,
+          ...(bodySnippet ? { responseSnippet: bodySnippet } : {}),
+        }
+      );
+    }
+
+    let parsed: unknown;
+    try {
+      parsed = await response.json();
+    } catch {
+      throw new PartscopeError(
+        'JIRA_API_ERROR',
+        'Jira project API returned a non-JSON or malformed response body.'
+      );
+    }
+
+    const data =
+      parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? (parsed as { id?: unknown; key?: unknown; name?: unknown })
+        : {};
+    const id = typeof data.id === 'string' ? data.id.trim() : '';
+    const key = typeof data.key === 'string' ? data.key.trim().toUpperCase() : '';
+    const name = typeof data.name === 'string' ? data.name.trim() : key;
+
+    if (!id || !key) {
+      throw new PartscopeError(
+        'JIRA_API_ERROR',
+        'Jira project API returned an incomplete payload without project id or key.'
+      );
+    }
+
+    return { id, key, name };
   }
 }

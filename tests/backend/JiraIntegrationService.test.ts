@@ -69,7 +69,7 @@ describe('JiraIntegrationService', () => {
   it('sends valid ADF description and sanitized labels and handles valid or malformed self URLs', async () => {
     let capturedBody = '';
     const service = new JiraIntegrationService(async (_path, init) => {
-      capturedBody = init.body;
+      capturedBody = init.body ?? '';
       return jsonResponse(201, {
         id: '10042',
         key: 'ENG-42',
@@ -232,7 +232,7 @@ describe('JiraIntegrationService', () => {
     let capturedPayload = '';
     const matchSvc = new JiraIntegrationService(async (path, init) => {
       capturedRoute = path;
-      capturedPayload = init.body;
+      capturedPayload = init.body ?? '';
       return jsonResponse(200, {
         issues: [
           {
@@ -326,5 +326,62 @@ describe('JiraIntegrationService', () => {
     await expect(
       malformedSvc.findIssuesByLabel('ENG', 'partscope-task-t1')
     ).rejects.toMatchObject({ code: 'JIRA_API_ERROR' });
+  });
+
+  it('verifies project existence and permissions via GET /rest/api/3/project/{key}', async () => {
+    let called = false;
+    const badSyntaxSvc = new JiraIntegrationService(async () => {
+      called = true;
+      return jsonResponse(200, { id: '1', key: 'ENG', name: 'Engineering' });
+    });
+    await expect(badSyntaxSvc.verifyProject('bad key!')).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR',
+    });
+    expect(called).toBe(false);
+
+    let capturedRoute: ReturnType<typeof route> | null = null;
+    let capturedMethod = '';
+    const validSvc = new JiraIntegrationService(async (path, init) => {
+      capturedRoute = path;
+      capturedMethod = init.method;
+      return jsonResponse(200, {
+        id: '10010',
+        key: 'PSQA',
+        name: 'PARTSCOPE QA Sandbox',
+      });
+    });
+
+    const project = await validSvc.verifyProject('psqa');
+    expect(capturedMethod).toBe('GET');
+    expect(capturedRoute).toEqual(route`/rest/api/3/project/${'PSQA'}`);
+    expect(project).toEqual({
+      id: '10010',
+      key: 'PSQA',
+      name: 'PARTSCOPE QA Sandbox',
+    });
+
+    const notFoundSvc = new JiraIntegrationService(async () =>
+      jsonResponse(404, { errorMessages: ['No project could be found'] }, false)
+    );
+    await expect(notFoundSvc.verifyProject('MISSING')).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+    });
+
+    for (const status of [401, 403]) {
+      const deniedSvc = new JiraIntegrationService(async () =>
+        jsonResponse(status, { errorMessages: ['Forbidden'] }, false)
+      );
+      await expect(deniedSvc.verifyProject('PSQA')).rejects.toMatchObject({
+        code: 'PERMISSION_DENIED',
+        details: { status },
+      });
+    }
+
+    const netErrSvc = new JiraIntegrationService(async () => {
+      throw new Error('ENETUNREACH');
+    });
+    await expect(netErrSvc.verifyProject('PSQA')).rejects.toMatchObject({
+      code: 'JIRA_API_ERROR',
+    });
   });
 });

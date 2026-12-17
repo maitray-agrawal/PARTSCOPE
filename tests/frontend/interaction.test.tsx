@@ -75,6 +75,11 @@ function createBackendBackedService(options?: {
       handlers[RESOLVER_OPERATIONS.GET_EVIDENCE]({ payload }),
     proposeRemediation: (payload) =>
       handlers[RESOLVER_OPERATIONS.PROPOSE_REMEDIATION]({ payload }),
+    updateProposalProject: (payload) =>
+      handlers[RESOLVER_OPERATIONS.UPDATE_PROPOSAL_PROJECT]({
+        payload,
+        context: ctx,
+      }),
     recordRemediationDecision: (payload) =>
       handlers[RESOLVER_OPERATIONS.RECORD_REMEDIATION_DECISION]({
         payload,
@@ -580,5 +585,156 @@ describe('[ui-interaction] PARTSCOPE React Screens, Accessibility & Backend Cont
     await user.click(screen.getByRole('button', { name: /Create Jira Tasks/i }));
     const dialog = screen.getByRole('dialog');
     expect(within(dialog).getByText(/in project PSQA\./i)).toBeInTheDocument();
+  });
+
+  it('DecisionRoom requires explicit valid project key (no PART default), validates target before creation, allows pre-creation update, locks post-creation, and renders runtime Rovo preview copy', async () => {
+    const user = userEvent.setup();
+    const { service } = createBackendBackedService({
+      fallbackDataset: externalP204Dataset as DependencyDataset,
+    });
+
+    // Register without projectKey (simulating global Jira page entry)
+    const reg = await service.registerChange({
+      changeReference: 'PCN-NO-DEFAULT-PART',
+      supplier: 'Synthetic Auto',
+      oldComponentId: 'P-204',
+      proposedComponentId: 'P-204B',
+      summary: 'Verify no silent PART default',
+    });
+    const change = reg.data!.change;
+    const asm = (await service.analyzeChange({ changeId: change.id })).data!.assessment;
+
+    render(
+      <DecisionRoom
+        service={service}
+        change={change}
+        assessment={asm}
+        rovoChecker={async () => true}
+        hostProjectKeyResolver={async () => null}
+      />
+    );
+
+    const projectInput = screen.getByLabelText(/Target Jira project key \*/i) as HTMLInputElement;
+    expect(projectInput.value).toBe('');
+
+    // Empty project key blocks proposal creation
+    await user.click(
+      screen.getByRole('button', { name: 'Propose Remediation Tasks' })
+    );
+    expect(
+      screen.getByText(/Enter an existing Jira project key from your site/i)
+    ).toBeInTheDocument();
+
+    // Invalid project-key syntax blocks proposal creation
+    await user.type(projectInput, '123-bad!');
+    await user.click(
+      screen.getByRole('button', { name: 'Propose Remediation Tasks' })
+    );
+    expect(
+      screen.getByText(/Enter a valid uppercase Jira project key/i)
+    ).toBeInTheDocument();
+
+    // Runtime Rovo preview omits verifiedInSite: false placeholder and states runtime check accurately
+    await user.click(screen.getByRole('button', { name: 'Preview Rovo Context' }));
+    await waitFor(() => {
+      expect(
+        screen.getByText(/Rovo availability is checked by the Jira runtime/i)
+      ).toBeInTheDocument();
+    });
+    expect(screen.queryByText(/verifiedInSite/i)).not.toBeInTheDocument();
+
+    // Valid project permits proposal creation and displays project in Proposal Summary
+    await user.clear(projectInput);
+    await user.type(projectInput, 'KAN');
+    await user.click(
+      screen.getByRole('button', { name: 'Propose Remediation Tasks' })
+    );
+    await waitFor(() => {
+      expect(screen.getByText('Target Jira Project')).toBeInTheDocument();
+      expect(screen.getByText('KAN')).toBeInTheDocument();
+    });
+
+    // Update target project before any Jira issue creation
+    const editProjectInput = screen.getByLabelText(/Change target Jira project key/i);
+    await user.clear(editProjectInput);
+    await user.type(editProjectInput, 'PSQA');
+    await user.click(screen.getByRole('button', { name: 'Update Project Key' }));
+    await waitFor(() => {
+      expect(screen.getByText('PSQA')).toBeInTheDocument();
+    });
+
+    // Approve & create Jira issues -> target project becomes immutable
+    await user.click(screen.getByRole('button', { name: 'Approve All Tasks' }));
+    await user.click(
+      within(screen.getByRole('dialog')).getByRole('button', {
+        name: 'Confirm Approval',
+      })
+    );
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: /Create Jira Tasks/i })
+      ).toBeInTheDocument();
+    });
+    await user.click(screen.getByRole('button', { name: /Create Jira Tasks/i }));
+    await user.click(
+      within(screen.getByRole('dialog')).getByRole('button', {
+        name: 'Confirm Jira Issue Creation',
+      })
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/Locked after Jira issue creation/i)
+      ).toBeInTheDocument();
+    });
+    expect(
+      screen.queryByRole('button', { name: 'Update Project Key' })
+    ).not.toBeInTheDocument();
+  });
+
+  it('DecisionRoom surfaces Jira project permission error without creating proposal', async () => {
+    const user = userEvent.setup();
+    const { service } = createBackendBackedService({
+      fallbackDataset: externalP204Dataset as DependencyDataset,
+    });
+    vi.spyOn(service, 'proposeRemediation').mockResolvedValueOnce({
+      ok: false,
+      error: {
+        code: 'PERMISSION_DENIED',
+        message: 'Jira rejected access to project "NOACCESS" with HTTP 403.',
+      },
+    });
+
+    const reg = await service.registerChange({
+      changeReference: 'PCN-NO-ACCESS-1',
+      supplier: 'Synthetic Auto',
+      oldComponentId: 'P-204',
+      proposedComponentId: 'P-204B',
+      summary: 'Verify permission error visibility before proposal creation',
+    });
+    const change = reg.data!.change;
+    const asm = (await service.analyzeChange({ changeId: change.id })).data!.assessment;
+
+    render(
+      <DecisionRoom
+        service={service}
+        change={change}
+        assessment={asm}
+        rovoChecker={async () => false}
+        hostProjectKeyResolver={async () => null}
+      />
+    );
+
+    const projectInput = screen.getByLabelText(/Target Jira project key \*/i);
+    await user.type(projectInput, 'NOACCESS');
+    await user.click(
+      screen.getByRole('button', { name: 'Propose Remediation Tasks' })
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('[PERMISSION_DENIED]')).toBeInTheDocument();
+      expect(screen.getByText(/HTTP 403/i)).toBeInTheDocument();
+    });
+    expect(screen.queryByText(/Proposal ID/i)).not.toBeInTheDocument();
   });
 });

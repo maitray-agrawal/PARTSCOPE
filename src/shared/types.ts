@@ -169,6 +169,7 @@ export interface RemediationProposal {
   id: string;
   changeId: string;
   assessmentId: string;
+  targetProjectKey?: string;
   createdAt: string;
   updatedAt: string;
   status: RemediationProposalStatus;

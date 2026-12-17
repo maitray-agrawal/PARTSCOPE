@@ -99,6 +99,16 @@ export interface ProposeRemediationResponse {
   proposal: RemediationProposal;
 }
 
+export interface UpdateProposalProjectRequest {
+  changeId: string;
+  proposalId: string;
+  targetProjectKey: string;
+}
+
+export interface UpdateProposalProjectResponse {
+  proposal: RemediationProposal;
+}
+
 export interface RecordRemediationDecisionRequest {
   changeId: string;
   proposalId: string;
@@ -170,6 +180,7 @@ export interface RovoDependencyPathView {
 
 export interface RovoRemediationSummary {
   proposalId: string;
+  targetProjectKey?: string | null;
   status: string;
   approvalRequired: boolean;
   taskCount: number;
@@ -186,7 +197,8 @@ export interface RovoRemediationSummary {
 
 export interface RovoContextInvestigation {
   available: boolean;
-  verifiedInSite: boolean;
+  manifestConfigured: boolean;
+  runtimeAvailabilityMode: 'JIRA_RUNTIME_BRIDGE';
   statusMessage: string;
   changeId: string;
   summary: string;
@@ -238,7 +250,7 @@ export interface AppHealthResponse {
   storageReady: boolean;
   datasetNodeCount: number;
   rovoConfiguredInManifest: boolean;
-  rovoVerifiedInSite: boolean;
+  rovoAvailabilityMode: 'JIRA_RUNTIME_BRIDGE';
   activeDatasetId?: string;
   activeDatasetVersion?: string;
   datasetValidationStatus?: 'VALID' | 'INVALID';

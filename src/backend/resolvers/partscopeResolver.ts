@@ -11,6 +11,7 @@ import type {
   ProposeRemediationRequest,
   RecordRemediationDecisionRequest,
   RegisterChangeRequest,
+  UpdateProposalProjectRequest,
 } from '../../shared/api';
 import { RovoIntegrationService } from '../../rovo/RovoIntegrationService';
 import { errorResponse, okResponse, PartscopeError } from '../errors';
@@ -59,8 +60,7 @@ export function createPartscopeContainer(
   );
   const rovoService = new RovoIntegrationService(
     assessmentService,
-    remediationService,
-    { verifiedInSite: false }
+    remediationService
   );
 
   return {
@@ -114,7 +114,7 @@ export function createPartscopeHandlers(container: PartscopeContainer) {
           storageReady: true,
           datasetNodeCount: diagnostics.validation.nodeCount,
           rovoConfiguredInManifest: true,
-          rovoVerifiedInSite: false,
+          rovoAvailabilityMode: 'JIRA_RUNTIME_BRIDGE',
           activeDatasetId: diagnostics.datasetId,
           activeDatasetVersion: diagnostics.version,
           datasetValidationStatus: diagnostics.validation.valid
@@ -221,6 +221,21 @@ export function createPartscopeHandlers(container: PartscopeContainer) {
       try {
         const payload = requirePayloadObject(req) as unknown as ProposeRemediationRequest;
         const proposal = await container.remediationService.proposeRemediation(payload);
+        return okResponse({ proposal });
+      } catch (err) {
+        return errorResponse(err);
+      }
+    },
+
+    [RESOLVER_OPERATIONS.UPDATE_PROPOSAL_PROJECT]: async (
+      req: ResolverRequest<UpdateProposalProjectRequest>
+    ) => {
+      try {
+        const payload = requirePayloadObject(req) as unknown as UpdateProposalProjectRequest;
+        const proposal = await container.remediationService.updateProposalProjectKey(
+          payload,
+          getCallerAccountId(req)
+        );
         return okResponse({ proposal });
       } catch (err) {
         return errorResponse(err);

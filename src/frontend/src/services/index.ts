@@ -83,6 +83,7 @@ export type {
 export {
   checkRovoEnabled,
   enableHostTheme,
+  getHostProjectKey,
   openPartscopeRovoChat,
 } from './forgeService';
 export { createForgeService } from './forgeService';

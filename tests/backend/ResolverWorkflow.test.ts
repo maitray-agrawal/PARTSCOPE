@@ -24,7 +24,7 @@ describe('Forge Resolver End-to-End Workflow & Security', () => {
 
     const health = await handlers[RESOLVER_OPERATIONS.GET_HEALTH]();
     expect(health.ok).toBe(true);
-    expect(health.data?.rovoVerifiedInSite).toBe(false);
+    expect(health.data?.rovoAvailabilityMode).toBe('JIRA_RUNTIME_BRIDGE');
 
     const reg = await handlers[RESOLVER_OPERATIONS.REGISTER_CHANGE]({
       payload: {
@@ -149,6 +149,18 @@ describe('Forge Resolver End-to-End Workflow & Security', () => {
     });
     expect(unknownChange.ok).toBe(false);
     expect(unknownChange.error?.code).toBe('NOT_FOUND');
+
+    const missingAuthProjectUpdate = await handlers[
+      RESOLVER_OPERATIONS.UPDATE_PROPOSAL_PROJECT
+    ]({
+      payload: {
+        changeId: 'EC-P204-P204B',
+        proposalId: 'PROP-EC-P204-P204B',
+        targetProjectKey: 'ENG',
+      },
+    });
+    expect(missingAuthProjectUpdate.ok).toBe(false);
+    expect(missingAuthProjectUpdate.error?.code).toBe('PERMISSION_DENIED');
 
     // Decision without Forge context accountId
     const missingAuth = await handlers[

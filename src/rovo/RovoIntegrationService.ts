@@ -17,10 +17,6 @@ import type {
 import { AssessmentService } from '../backend/services/AssessmentService';
 import { RemediationService } from '../backend/services/RemediationService';
 
-export interface RovoContextOptions {
-  verifiedInSite?: boolean;
-}
-
 function toRovoEvidenceRecord(ev: Evidence): RovoEvidenceRecord {
   return {
     evidenceId: ev.id,
@@ -99,8 +95,12 @@ function toRovoRemediationSummary(
     .map((t) => t.jiraIssueKey)
     .filter((key): key is string => Boolean(key));
 
+  const targetProjectKey =
+    proposal.targetProjectKey ?? proposal.tasks[0]?.targetProjectKey ?? null;
+
   return {
     proposalId: proposal.id,
+    targetProjectKey,
     status: proposal.status,
     approvalRequired: resolveApprovalRequired(proposal),
     taskCount: proposal.tasks.length,
@@ -124,8 +124,7 @@ function toRovoRemediationSummary(
 export class RovoIntegrationService {
   constructor(
     private readonly assessmentService: AssessmentService,
-    private readonly remediationService: RemediationService,
-    private readonly options: RovoContextOptions = {}
+    private readonly remediationService: RemediationService
   ) {}
 
   public async getAssessmentContext(
@@ -133,9 +132,8 @@ export class RovoIntegrationService {
   ): Promise<RovoContextInvestigation> {
     const assessment = await this.assessmentService.getAssessment(changeId);
     const proposal = await this.remediationService.getLatestProposal(assessment.changeId);
-    const verifiedInSite = Boolean(this.options.verifiedInSite);
 
-    return this.buildInvestigation(assessment, proposal, verifiedInSite);
+    return this.buildInvestigation(assessment, proposal);
   }
 
   public async getEvidenceContext(
@@ -178,8 +176,7 @@ export class RovoIntegrationService {
 
   private buildInvestigation(
     assessment: Assessment,
-    proposal: RemediationProposal | undefined,
-    verifiedInSite: boolean
+    proposal: RemediationProposal | undefined
   ): RovoContextInvestigation {
     const { byClassification } = assessment.summaryCounts;
     const evidenceMap = new Map<string, Evidence>(
@@ -229,10 +226,10 @@ export class RovoIntegrationService {
 
     return {
       available: true,
-      verifiedInSite,
-      statusMessage: verifiedInSite
-        ? 'Rovo agent verified in workspace.'
-        : 'Rovo agent and read-only GET actions are configured in manifest.yml; workspace entitlement/runtime verification is pending live Jira site verification.',
+      manifestConfigured: true,
+      runtimeAvailabilityMode: 'JIRA_RUNTIME_BRIDGE',
+      statusMessage:
+        'Rovo agent and read-only GET actions are configured in manifest.yml. Rovo availability is checked by the Jira runtime (rovo.isEnabled()) and depends on tenant entitlement.',
       changeId: assessment.changeId,
       summary,
       confirmedFindingsCount: byClassification.CONFIRMED,

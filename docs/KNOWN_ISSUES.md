@@ -1,0 +1,181 @@
+# PARTSCOPE — Known Issues & Limitations Register
+
+Status vocabulary used across all entries: `FIXED` · `PARTIALLY FIXED` · `OPEN` · `BLOCKED` · `NOT REPRODUCED` · `NOT TESTED`.
+
+---
+
+## Summary Table
+
+| ID | Severity | Area | Summary | Status |
+|---|---|---|---|---|
+| `KI-01` | High | Decision Room / Production `2.0.0` | Default `PART` project key & missing pre-creation correction in live `v2.0.0` (fixed in `final-hardening` branch) | `PARTIALLY FIXED` |
+| `KI-02` | Medium | Rovo Preview / Production `2.0.0` | Stale `verifiedInSite: false` banner in `v2.0.0` preview (replaced in `final-hardening` branch) | `PARTIALLY FIXED` |
+| `KI-03` | High | Clean-Tenant Verification | Fresh external Jira tenant judge install unverified in this workspace | `BLOCKED` |
+| `KI-04` | Medium | Rovo Entitlement | Live Rovo agent sidebar requires tenant Rovo entitlement | `OPEN` |
+| `KI-05` | Medium | Data Integration | Uses bundled synthetic fixtures; no live PLM/ERP/BOM connectors | `OPEN` |
+| `KI-06` | Medium | Dataset Ingestion | No UI or resolver workflow for bulk external dataset upload | `OPEN` |
+| `KI-07` | Medium | Concurrency / Jira Indexing | Concurrent `createRemediation` calls during JQL indexing lag can race | `OPEN` |
+| `KI-08` | Low | Fixture Consistency | Separate internal test/mock datasets differ slightly from `data/fixtures/p204-change-dataset.json` | `OPEN` |
+| `KI-09` | Low | Test Coverage | `ForgeKvsAdapter.ts` has 0% unit coverage (tested via live Forge dev only) | `OPEN` |
+| `KI-10` | Low | Platform Versioning | `manifest.yml` uses `nodejs22.x`; `@forge/cli` `16.2.0` update available | `OPEN` |
+| `KI-11` | Low | UI Hydration | Reloading Decision Room hydrates via Rovo summary without full task descriptions | `OPEN` |
+
+---
+
+## Detailed Register
+
+### `KI-01` — Decision Room Default `PART` Project Key & Post-Proposal Correction
+- **Severity:** High
+- **Area:** `DecisionRoom.tsx`, `RemediationService.ts`, `JiraIntegrationService.ts`, `partscopeResolver.ts`
+- **Description:** In deployed Production `2.0.0` (`57fc8cf2`), `DecisionRoom` initialized `targetProjectKey` to `'PART'`, did not check project existence via Jira REST before creating a proposal, and offered no UI to correct the project key once `Propose Remediation Tasks` ran.
+- **Reproduction Steps:**
+  1. Install Production `2.0.0` on a Jira site that has no project keyed `PART`.
+  2. Register a change on the global page, analyze it, open Decision Room, and click `Propose Remediation Tasks` without editing `Target Jira project key *`.
+- **Expected Behaviour:** Empty/site-project context prompting an explicit existing project key, pre-proposal verification via `GET /rest/api/3/project/{key}`, and editable project key before any Jira issue is created.
+- **Actual Behaviour:**
+  - In deployed **Production `2.0.0`**: defaults to `'PART'`, creates proposal with `targetProjectKey: 'PART'`, and fails at `Create Jira Tasks` without in-UI project correction.
+  - On branch **`final-hardening`**: fixed cleanly (`''` default, `jira:projectPage` context lookup via `view.getContext()`, `verifyProject()` check on propose/update, `updateProposalProject` resolver + UI edit locked automatically once any issue is created).
+- **Status:** `PARTIALLY FIXED` (fixed and regression-tested locally on `final-hardening`; not yet deployed to Production `2.0.0` which remains frozen per release protection rules).
+- **Workaround (on `2.0.0`):** Manually replace `PART` with an existing Jira project key **before** clicking `Propose Remediation Tasks`.
+- **Proposed Next Fix:** Merge `final-hardening` after maintainer review and deploy Forge Production `3.0.0` (`read:jira-work` scope already supports `GET /rest/api/3/project/{key}`, so no new scopes are needed).
+- **Test Status:** Automated unit + resolver + React interaction tests passing on `final-hardening` (`tests/backend/JiraIntegrationService.test.ts`, `tests/backend/RemediationService.test.ts`, `tests/frontend/interaction.test.tsx`); live Jira REST `GET /rest/api/3/project/{key}` `NOT TESTED` until next dev deploy.
+
+---
+
+### `KI-02` — Stale Rovo `verifiedInSite: false` Placeholder Text
+- **Severity:** Medium
+- **Area:** `src/shared/api.ts`, `src/rovo/RovoIntegrationService.ts`, `src/backend/resolvers/partscopeResolver.ts`, `DecisionRoom.tsx`
+- **Description:** Production `2.0.0` backend returns static `verifiedInSite: false` / `rovoVerifiedInSite: false`, causing the `Preview Rovo Context` banner to display `(workspace verifiedInSite: false)` even when live Rovo availability is checked dynamically by `rovo.isEnabled()`.
+- **Reproduction Steps:** Click `Preview Rovo Context` in Decision Room on `v2.0.0`.
+- **Expected Behaviour:** Separate manifest configuration (`rovoConfiguredInManifest: true`) cleanly from Jira runtime availability (`rovo.isEnabled()`), avoiding misleading static `verifiedInSite: false` copy.
+- **Actual Behaviour:** `v2.0.0` prints `(workspace verifiedInSite: false)`; branch `final-hardening` removes the placeholder and states *"Rovo availability is checked by the Jira runtime"*.
+- **Status:** `PARTIALLY FIXED` (fixed and tested on `final-hardening`; still present in frozen Production `2.0.0`).
+- **Workaround:** Rely on the top `Rovo: Available` badge driven by `@forge/bridge` `rovo.isEnabled()`.
+- **Proposed Next Fix:** Release `final-hardening` build cleanly.
+- **Test Status:** `RovoIntegration.test.ts`, `ResolverContract.test.ts`, and `interaction.test.tsx` pass on `final-hardening`.
+
+---
+
+### `KI-03` — Independent Clean-Tenant Judge Installation Remains Unverified
+- **Severity:** High
+- **Area:** Production `2.0.0` Distribution & Onboarding
+- **Description:** Production `2.0.0` currently reports `0` external clean-site installations in this workspace because only the development Jira site (`one-atlas-euxm.atlassian.net`) was accessible to the engineering team.
+- **Reproduction Steps:** Attempt Forge distribution install on a second Jira Cloud site with no prior PARTSCOPE KVS records.
+- **Expected Behaviour:** Fresh install succeeds cleanly, loads `11 nodes (VALID)` from bundled dataset, runs P-204 → P-204B, creates Jira tasks in an existing project, and invokes Rovo if entitled.
+- **Actual Behaviour:** Unable to verify autonomously here due to single-site environment constraint.
+- **Status:** `BLOCKED`
+- **Workaround:** Automated `InMemoryStorageAdapter` cold-start test verifies `p204-change-dataset.json` loads with empty storage (`tests/fixtures/externalWorkflow.test.ts`). Execute the external `PARTSCOPE-Manual-Clean-Site-Acceptance.md` checklist when a second Jira Cloud site is available.
+- **Proposed Next Fix:** Run the 10-step clean-site acceptance script on a separate Jira Cloud sandbox site before final judge evaluation.
+- **Test Status:** `BLOCKED` (external environment dependency).
+
+---
+
+### `KI-04` — Live Rovo Availability Depends on Target Tenant Entitlement
+- **Severity:** Medium
+- **Area:** Rovo Agent (`partscope-change-analyst`)
+- **Description:** Even though `manifest.yml` declares `rovo:agent` and three `GET` actions, Jira sites without Rovo entitlement return `rovo.isEnabled() === false`, preventing the Rovo chat sidebar from opening.
+- **Reproduction Steps:** Open PARTSCOPE Decision Room on a Jira Free/unentitled site and inspect the `Rovo` availability badge.
+- **Expected Behaviour:** Graceful degradation where deterministic graph impact, Evidence Matrix, and `Preview Rovo Context` continue working cleanly without crashing.
+- **Actual Behaviour:** UI displays `Rovo: Unavailable in current context` and surfaces `[ROVO_UNAVAILABLE]` if launched while keeping `Preview Rovo Context` usable.
+- **Status:** `OPEN` (platform entitlement constraint; graceful degradation implemented).
+- **Workaround:** Use `Preview Rovo Context` on non-Rovo sites to inspect the exact structured context JSON.
+- **Proposed Next Fix:** Retain graceful fallback; add site admin entitlement check notes in judge onboarding docs.
+- **Test Status:** Covered by `interaction.test.tsx` (`rovoChecker={async () => false}` and failing `rovoOpener`).
+
+---
+
+### `KI-05` — Synthetic Demonstration Dataset Only (No Live PLM/ERP Connectors)
+- **Severity:** Medium
+- **Area:** Data Layer (`data/fixtures/p204-change-dataset.json`)
+- **Description:** PARTSCOPE operates on the synthetic `partscope-p204-external-v1` dataset rather than live Teamcenter, Windchill, SAP, or Jira Product Discovery connectors.
+- **Reproduction Steps:** Inspect `src/index.ts` and `data/fixtures/p204-change-dataset.json`.
+- **Expected Behaviour:** Clearly scoped hackathon MVP using realistic synthetic automotive components (`P-204`, `H-410`, `VAR-*`).
+- **Actual Behaviour:** Deterministic impact engine runs over the bundled synthetic dataset or any valid schema-compliant `DependencyDataset` stored at `dataset:active` in KVS.
+- **Status:** `OPEN` (intentional hackathon boundary).
+- **Workaround:** Present explicitly as synthetic data in documentation and demos.
+- **Proposed Next Fix:** Post-hackathon webhook/Forge remote connector writing validated graphs via `GraphRepository.saveActiveDataset()`.
+- **Test Status:** Covered by `DependencyDatasetValidator.test.ts` and `p204Dataset.test.ts`.
+
+---
+
+### `KI-06` — No In-App Bulk External Dataset Upload UI
+- **Severity:** Medium
+- **Area:** Custom UI & Resolvers
+- **Description:** While `GraphRepository.saveActiveDataset()` exists on the backend and validates schemas at runtime, no UI screen or resolver endpoint exposes JSON/CSV dataset import to end users.
+- **Reproduction Steps:** Navigate all five PARTSCOPE tabs; look for dataset upload/import controls.
+- **Expected Behaviour:** Post-MVP administrators can upload and validate updated BOM/dependency JSON datasets.
+- **Actual Behaviour:** Active dataset loads from KVS `dataset:active` or falls back automatically to `data/fixtures/p204-change-dataset.json`.
+- **Status:** `OPEN`
+- **Workaround:** Update bundled fixture or write validated `dataset:active` via future admin resolver.
+- **Proposed Next Fix:** Add an admin-only dataset import resolver guarded by Jira project/site admin permissions and `DependencyDatasetValidator`.
+- **Test Status:** Repository save/validation paths tested in `Repositories.test.ts`.
+
+---
+
+### `KI-07` — Concurrent Double-Execution & Jira JQL Eventual Indexing Race
+- **Severity:** Medium
+- **Area:** `RemediationService.createRemediation()`, Jira Cloud Search, `@forge/kvs`
+- **Description:** `@forge/kvs` lacks cross-key pessimistic compare-and-set locks spanning external HTTP requests, and Jira Cloud's `POST /rest/api/3/search/jql` is eventually consistent immediately after `POST /rest/api/3/issue`.
+- **Reproduction Steps:** Trigger two overlapping `createRemediation` requests concurrently for the same `APPROVED` task before either completes `jiraClient.createIssue` or before Jira indexes the newly created label.
+- **Expected Behaviour:** Ideal distributed lock prevents parallel execution of the same task.
+- **Actual Behaviour:** Sequential retries reconcile cleanly via `partscope-task-<taskId>` labels, **but** true simultaneous calls racing before Jira indexing completes can create duplicate issues (subsequently detected and blocked as `CONFLICT` once indexed). Explicitly demonstrated by `RemediationService.test.ts`.
+- **Status:** `OPEN` (residual distributed systems limitation without two-phase commit).
+- **Workaround:** UI disables the confirmation button while `creatingJira === true` and reuses cached `idempotencyKey` per task batch.
+- **Proposed Next Fix:** Introduce Forge KVS entity-level lease/version token (`creationLockTimestamp`) around batch execution if Forge CAS/conditional writes become available.
+- **Test Status:** Proven transparently by `Concurrent race transparency test` in `tests/backend/RemediationService.test.ts`.
+
+---
+
+### `KI-08` — Three Divergent Synthetic Fixtures Across Internal Layers
+- **Severity:** Low
+- **Area:** `data/fixtures/p204-change-dataset.json`, `src/backend/fixtures/syntheticSeed.ts`, `src/frontend/src/services/mockFixtures.ts`
+- **Description:** Production Forge runtime (`src/index.ts`) uses `p204-change-dataset.json` (`11` nodes, `8` findings, `6C/1P/1U`), unit test defaults use `SYNTHETIC_SEED_DATASET` (`10` nodes, `7` findings, `5C/1P/1U`), and local UI mock dev uses `MOCK_DEPENDENCY_DATASET` (`12` nodes).
+- **Reproduction Steps:** Compare counts between live Jira app (`8` findings) and unit tests using default container fallback (`7` findings) or Vite mock dev server.
+- **Expected Behaviour:** One single canonical source of truth dataset across dev mock, tests, and production.
+- **Actual Behaviour:** Deliberately preserved internal unit-test fixtures during prior merges to avoid breaking legacy unit assertions while keeping `p204-change-dataset.json` authoritative in production.
+- **Status:** `OPEN`
+- **Workaround:** Integration/acceptance tests explicitly inject `p204-change-dataset.json`.
+- **Proposed Next Fix:** Consolidate `syntheticSeed.ts` and `mockFixtures.ts` onto `p204-change-dataset.json` and update older 7-finding test assertions post-hackathon.
+- **Test Status:** Verified independently (`p204ExpectedAssessment.test.ts` checks `8` findings; `P204Workflow.test.ts` checks `7` findings).
+
+---
+
+### `KI-09` — Zero Unit-Test Coverage on `ForgeKvsAdapter.ts`
+- **Severity:** Low
+- **Area:** `src/backend/repositories/ForgeKvsAdapter.ts`
+- **Description:** Vitest runs in Node/jsdom without `@forge/kvs` runtime bindings, leaving `ForgeKvsAdapter.ts` at `0%` line coverage in automated test reports (`StorageAdapter.validateTransactionOperations` and `InMemoryStorageAdapter` are unit-tested instead).
+- **Reproduction Steps:** Run `npm test -- --coverage` and inspect `ForgeKvsAdapter.ts`.
+- **Expected Behaviour:** Thin Forge SDK wrapper verified via unit mocks or live Forge environment.
+- **Actual Behaviour:** Verified behaviorally in live Forge `development` deployments, not via mocked unit tests.
+- **Status:** `OPEN`
+- **Workaround:** Add a unit test mocking `@forge/kvs` `kvs.get`/`set`/`delete`/`query`/`transact` post-hackathon.
+- **Proposed Next Fix:** Add thin mock-based unit tests for `ForgeKvsAdapter.ts` error mapping.
+- **Test Status:** `NOT TESTED` in Vitest; exercised live on `development`.
+
+---
+
+### `KI-10` — Forge Runtime `nodejs22.x` & `@forge/cli@16.1.0` Version Pin
+- **Severity:** Low
+- **Area:** `manifest.yml`, CLI tooling
+- **Description:** `manifest.yml` uses `nodejs22.x` (working cleanly in Forge production) and the local CLI is `16.1.0` (Forge recommends upgrading to `16.2.0`; Forge documentation recommends evaluating `nodejs26.x`).
+- **Reproduction Steps:** Run `forge lint` / `forge deploy list`.
+- **Expected Behaviour:** Supported LTS runtime without deprecation surprises.
+- **Actual Behaviour:** `forge lint` reports zero issues on `nodejs22.x`.
+- **Status:** `OPEN`
+- **Workaround:** Retain tested `nodejs22.x` during competition freeze.
+- **Proposed Next Fix:** Upgrade runtime to `nodejs26.x` and `@forge/cli@16.2.0` after competition in a staged release.
+- **Test Status:** `forge lint` passes cleanly (`0` issues).
+
+---
+
+### `KI-11` — Partial Task Metadata on Decision Room Cross-Tab Reload Hydration
+- **Severity:** Low
+- **Area:** `DecisionRoom.tsx`, `RovoIntegrationService.ts`
+- **Description:** Switching away from Decision Room unmounts it; returning reloads an already-created proposal via `investigateWithRovo`, whose privacy-minimized `RovoRemediationSummary` intentionally omits full `description`, `priority`, `linkedFindingIds`, and `linkedEvidenceIds` (replacing description with `"Persisted remediation task retrieved from backend summary."`).
+- **Reproduction Steps:** Propose tasks in Decision Room, switch to Impact Explorer, switch back to Decision Room.
+- **Expected Behaviour:** Full persisted task fields remain visible if needed without weakening Rovo privacy minimization.
+- **Actual Behaviour:** `targetProjectKey`, `approvalState`, `classification`, `title`, and `jiraIssueKey`/`jiraIssueUrl` are preserved cleanly on `final-hardening`, while verbose task fields use compact placeholder descriptions.
+- **Status:** `OPEN`
+- **Workaround:** All task descriptions remain preserved in KVS and are used cleanly when creating Jira issues on the server.
+- **Proposed Next Fix:** Add a dedicated UI `getProposal` resolver endpoint returning full `RemediationProposal` separate from Rovo's minimized summary.
+- **Test Status:** Hydration test passes in `tests/frontend/interaction.test.tsx`.

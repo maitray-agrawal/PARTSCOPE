@@ -1,0 +1,38 @@
+# PARTSCOPE — Changelog
+
+All notable releases and engineering hardening changes are recorded accurately below. Deployment states distinguish **deployed to Forge** from **local unreleased hardening work**.
+
+---
+
+## `[Unreleased — branch: final-hardening]` (2026-12-17)
+
+> Local hardening work built from `main @ 57fc8cf2a6958b0ebcbe0af844935e16467e2119`. **Not yet merged to `main` and not yet deployed to Forge** (Production `2.0.0` remains frozen and protected).
+
+### Fixed
+- **Decision Room Jira Project Key Validation & Correction:**
+  - Removed hardcoded `'PART'` default fallback in `DecisionRoom.tsx`; defaults to `change.projectKey`, optional `jira:projectPage` context (`view.getContext()`), or empty string requiring explicit valid user entry.
+  - Added `JiraIntegrationService.verifyProject(projectKey)` (`GET /rest/api/3/project/{key}` via `api.asUser().requestJira()`, covered by existing `read:jira-work` scope) and invoked it prior to `proposeRemediation` so non-existent/inaccessible projects fail clearly before saving a proposal.
+  - Added `updateProposalProject` (`RESOLVER_OPERATIONS.UPDATE_PROPOSAL_PROJECT`) end-to-end across shared contracts, `RemediationService.updateProposalProjectKey`, Forge/mock services, and `DecisionRoom.tsx`, permitting safe atomic destination correction before any Jira issue is created (resetting prior approval if previously approved/failed) and locking immutably once any issue reaches `CREATED`.
+  - Added optional `Target Jira project key` input on `ChangeRegistrationForm.tsx` and displayed `Target Jira Project` explicitly inside the Decision Room Proposal Summary grid.
+- **Rovo Verification Status Accuracy:**
+  - Replaced misleading static `verifiedInSite: false` / `rovoVerifiedInSite: false` placeholders in `RovoIntegrationService.ts`, `partscopeResolver.ts`, `shared/api.ts`, `mockService.ts`, and `DecisionRoom.tsx` with `manifestConfigured: true` and `rovoAvailabilityMode: 'JIRA_RUNTIME_BRIDGE'`.
+  - Updated Decision Room context preview copy to state *"Rovo availability is checked by the Jira runtime"* and clarify that previewing backend records does not prove workspace entitlement or live invocation.
+- **Tests:** Expanded suite from `129` to **`133`** passing tests across `24` files covering `verifyProject` HTTP status paths, pre-creation project updates & immutability, Rovo runtime copy, and Decision Room permission/validation blocking.
+
+### Documentation
+- Rebuilt root `README.md`, updated `docs/ARCHITECTURE.md`, and created `docs/RESULTS.md`, `docs/KNOWN_ISSUES.md`, `docs/TESTING.md`, `docs/CHANGELOG.md`, and `docs/FINAL_RELEASE_REPORT.md`.
+
+---
+
+## `[2.0.0 — Production / 2.8.0 — Dev]` (2026-12-17, `main @ 57fc8cf2a6958b0ebcbe0af844935e16467e2119`)
+
+### Deployed & Verified
+- Merged PR #1 (`integration/data-clean`: Satwik's external `partscope-p204-external-v1` dataset, validator, and expected-assessment suite) and PR #2 / PR #3 (`feature/ui`: Anjali & Maitray React Custom UI, accessibility, Decision Room hydration, gateway URL guard, and Rovo UI updates).
+- Deployed Forge `development` (v2.8.0 / major v2), `staging` (v2), and `production` (`2.0.0`, Runs on Atlassian eligible).
+- Verified live development QA flow on synthetic `PSQA` project (`PSQA-1`, `PSQA-2`, `PSQA-3` created; `PCN-QA-PSQA-C` rejected with `0` issues; all 3 read-only Rovo actions invoked in Jira sidebar).
+
+---
+
+## `[Phases 1–10 Foundation]` (2026-12-10 – 2026-12-16)
+
+- Established Forge manifest (`jira:projectPage`, `jira:globalPage`, `rovo:agent`, 3 `GET` actions), `@forge/kvs` adapter & transaction guards, bounded `ImpactEngine`, `EvidenceService`, approval-gated `RemediationService` with JQL correlation-label crash recovery, privacy-minimized Rovo outputs, and GitHub Actions CI.

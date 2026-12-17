@@ -20,6 +20,8 @@ import type {
   RegisterChangeRequest,
   RegisterChangeResponse,
   RovoContextInvestigation,
+  UpdateProposalProjectRequest,
+  UpdateProposalProjectResponse,
 } from '../../../shared/api';
 
 export type ServiceMode = 'mock' | 'forge';
@@ -62,6 +64,9 @@ export interface PartscopeService {
   proposeRemediation(
     payload: ProposeRemediationRequest
   ): Promise<ApiResponse<ProposeRemediationResponse>>;
+  updateProposalProject(
+    payload: UpdateProposalProjectRequest
+  ): Promise<ApiResponse<UpdateProposalProjectResponse>>;
   recordRemediationDecision(
     payload: RecordRemediationDecisionRequest
   ): Promise<ApiResponse<RecordRemediationDecisionResponse>>;

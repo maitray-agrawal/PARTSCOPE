@@ -11,7 +11,10 @@ export interface ChangeRegistrationValues {
   oldComponentId: string;
   proposedComponentId: string;
   summary: string;
+  projectKey?: string;
 }
+
+const PROJECT_KEY_PATTERN = /^[A-Z][A-Z0-9_]{0,19}$/;
 
 export type ChangeRegistrationErrors = Partial<
   Record<keyof ChangeRegistrationValues, string>
@@ -23,6 +26,7 @@ export const EMPTY_REGISTRATION_VALUES: ChangeRegistrationValues = {
   oldComponentId: '',
   proposedComponentId: '',
   summary: '',
+  projectKey: '',
 };
 
 /**
@@ -59,6 +63,11 @@ export function validateChangeRegistration(
   if (!summary) {
     errors.summary = 'Change summary is required.';
   }
+  const normalizedProjectKey = (values.projectKey ?? '').trim().toUpperCase();
+  if (normalizedProjectKey && !PROJECT_KEY_PATTERN.test(normalizedProjectKey)) {
+    errors.projectKey =
+      'Project key must be 1–20 uppercase letters, digits, or underscores starting with A–Z.';
+  }
 
   return {
     valid: Object.keys(errors).length === 0,
@@ -79,12 +88,14 @@ export async function submitChangeRegistration(
     return { kind: 'invalid', errors: validation.errors };
   }
 
+  const normalizedProjectKey = (values.projectKey ?? '').trim().toUpperCase();
   const res = await service.registerChange({
     supplier: values.supplier.trim(),
     changeReference: values.changeReference.trim(),
     oldComponentId: values.oldComponentId.trim(),
     proposedComponentId: values.proposedComponentId.trim(),
     summary: values.summary.trim(),
+    ...(normalizedProjectKey ? { projectKey: normalizedProjectKey } : {}),
   });
 
   if (!res.ok || !res.data) {
@@ -424,6 +435,36 @@ export function ChangeRegistrationForm({
               </p>
             )}
           </div>
+        </div>
+
+        <div className="ps-field">
+          <label className="ps-field__label" htmlFor="reg-project-key">
+            Target Jira project key (optional)
+          </label>
+          <input
+            id="reg-project-key"
+            name="projectKey"
+            type="text"
+            className="ps-input ps-mono"
+            style={{ maxWidth: '320px' }}
+            value={values.projectKey ?? ''}
+            onChange={(e) => updateField('projectKey', e.target.value.toUpperCase())}
+            aria-invalid={Boolean(fieldErrors.projectKey)}
+            aria-describedby={
+              fieldErrors.projectKey
+                ? 'reg-project-key-error reg-project-key-hint'
+                : 'reg-project-key-hint'
+            }
+            placeholder="e.g. ENG, KAN"
+          />
+          <span id="reg-project-key-hint" className="ps-field__hint">
+            Leave blank to specify an existing Jira project key later in Decision Room.
+          </span>
+          {fieldErrors.projectKey && (
+            <p id="reg-project-key-error" className="ps-field__error" role="alert">
+              {fieldErrors.projectKey}
+            </p>
+          )}
         </div>
 
         <div className="ps-field">

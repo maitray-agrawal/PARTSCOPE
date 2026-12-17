@@ -21,6 +21,8 @@ import type {
   RegisterChangeRequest,
   RegisterChangeResponse,
   RovoContextInvestigation,
+  UpdateProposalProjectRequest,
+  UpdateProposalProjectResponse,
 } from '../../../shared/api';
 import { RESOLVER_OPERATIONS } from '../../../shared/constants';
 
@@ -88,6 +90,11 @@ export const partscopeApi = {
   proposeRemediation: (payload: ProposeRemediationRequest) =>
     callResolver<ProposeRemediationRequest, ProposeRemediationResponse>(
       RESOLVER_OPERATIONS.PROPOSE_REMEDIATION,
+      payload
+    ),
+  updateProposalProject: (payload: UpdateProposalProjectRequest) =>
+    callResolver<UpdateProposalProjectRequest, UpdateProposalProjectResponse>(
+      RESOLVER_OPERATIONS.UPDATE_PROPOSAL_PROJECT,
       payload
     ),
   recordRemediationDecision: (payload: RecordRemediationDecisionRequest) =>

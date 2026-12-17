@@ -3,6 +3,7 @@ import type {
   CreateRemediationResponse,
   ProposeRemediationRequest,
   RecordRemediationDecisionRequest,
+  UpdateProposalProjectRequest,
 } from '../../shared/api';
 import type {
   Assessment,
@@ -346,6 +347,10 @@ export class RemediationService {
       );
     }
 
+    if (this.jiraClient.verifyProject) {
+      await this.jiraClient.verifyProject(targetProjectKey);
+    }
+
     const proposalId = `PROP-${change.id}`;
     const now = new Date().toISOString();
     const tasks = buildCandidateTasks(
@@ -359,6 +364,7 @@ export class RemediationService {
       id: proposalId,
       changeId: change.id,
       assessmentId: assessment.id,
+      targetProjectKey,
       createdAt: now,
       updatedAt: now,
       status: 'PENDING_APPROVAL',
@@ -378,6 +384,113 @@ export class RemediationService {
     await this.changeService.updateStatus(change.id, 'IN_REVIEW');
 
     return proposal;
+  }
+
+  /**
+   * Updates the target Jira project key for an existing proposal strictly before any
+   * Jira issue has been created and only when the proposal has not been rejected.
+   * Resets any pre-creation approval so human sign-off applies to the new destination.
+   */
+  public async updateProposalProjectKey(
+    input: UpdateProposalProjectRequest,
+    callerAccountId: string
+  ): Promise<RemediationProposal> {
+    const raw = assertPlainObject(input, 'updateProposalProject');
+    assertAllowedFields(raw, ['changeId', 'proposalId', 'targetProjectKey']);
+
+    const accountId =
+      typeof callerAccountId === 'string' ? callerAccountId.trim() : '';
+    if (!accountId) {
+      throw new PartscopeError(
+        'PERMISSION_DENIED',
+        'Authenticated user context (accountId) is required to update the target Jira project.'
+      );
+    }
+
+    const changeId = requireBoundedString(raw.changeId, 'changeId');
+    const proposalId = requireBoundedString(raw.proposalId, 'proposalId');
+    const targetProjectKey = requireBoundedString(
+      raw.targetProjectKey,
+      'targetProjectKey',
+      20
+    ).toUpperCase();
+
+    if (!PROJECT_KEY_REGEX.test(targetProjectKey)) {
+      throw new PartscopeError(
+        'VALIDATION_ERROR',
+        `Invalid targetProjectKey "${targetProjectKey}". Expected uppercase Jira key (e.g. ENG, KAN).`
+      );
+    }
+
+    const proposal = await this.remediationRepo.findById(proposalId);
+    if (!proposal || proposal.changeId !== changeId) {
+      throw new PartscopeError(
+        'NOT_FOUND',
+        `Remediation proposal "${proposalId}" was not found for change "${changeId}".`
+      );
+    }
+
+    const hasCreatedTask = proposal.tasks.some(
+      (t) => t.approvalState === 'CREATED' || Boolean(t.jiraIssueKey)
+    );
+    if (
+      hasCreatedTask ||
+      proposal.status === 'CREATED' ||
+      proposal.status === 'PARTIALLY_CREATED' ||
+      proposal.status === 'REJECTED'
+    ) {
+      throw new PartscopeError(
+        'CONFLICT',
+        `Cannot update target Jira project after proposal "${proposal.id}" is rejected or any Jira issue has been created.`,
+        { status: proposal.status, hasCreatedTask }
+      );
+    }
+
+    if (proposal.approvedBy && proposal.approvedBy !== accountId) {
+      throw new PartscopeError(
+        'PERMISSION_DENIED',
+        'Caller is not authorized to change target Jira project for another reviewer’s approval.'
+      );
+    }
+
+    if (this.jiraClient.verifyProject) {
+      await this.jiraClient.verifyProject(targetProjectKey);
+    }
+
+    const now = new Date().toISOString();
+    const requiresReapproval =
+      proposal.status === 'APPROVED' || proposal.status === 'FAILED';
+    const updatedTasks = proposal.tasks.map((task) => ({
+      ...task,
+      targetProjectKey,
+      lastError: null,
+      ...(requiresReapproval ? { approvalState: 'PROPOSED' as const } : {}),
+    }));
+
+    const updated: RemediationProposal = {
+      ...proposal,
+      targetProjectKey,
+      status: 'PENDING_APPROVAL',
+      approvedBy: null,
+      approvedAt: null,
+      updatedAt: now,
+      tasks: updatedTasks,
+    };
+
+    await this.remediationRepo.save(updated);
+
+    if (requiresReapproval) {
+      const assessment = await this.assessmentService.getAssessment(proposal.changeId);
+      const nextAssessment: Assessment = {
+        ...assessment,
+        approvalStatus: 'PROPOSED',
+      };
+      delete nextAssessment.approvedBy;
+      delete nextAssessment.approvedAt;
+      await this.assessmentService.saveAssessment(nextAssessment);
+    }
+
+    return updated;
   }
 
   public async getLatestProposal(

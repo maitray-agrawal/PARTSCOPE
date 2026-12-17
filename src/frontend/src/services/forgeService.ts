@@ -51,6 +51,8 @@ export function createForgeService(): PartscopeService {
     getEvidence: (payload) => safeInvoke((api) => api.getEvidence(payload)),
     proposeRemediation: (payload) =>
       safeInvoke((api) => api.proposeRemediation(payload)),
+    updateProposalProject: (payload) =>
+      safeInvoke((api) => api.updateProposalProject(payload)),
     recordRemediationDecision: (payload) =>
       safeInvoke((api) => api.recordRemediationDecision(payload)),
     createRemediation: (payload) =>
@@ -71,6 +73,25 @@ export async function enableHostTheme(): Promise<boolean> {
     return true;
   } catch {
     return false;
+  }
+}
+
+/**
+ * Reads active Jira project key when hosted inside a jira:projectPage context.
+ * Returns null on jira:globalPage or outside Jira host contexts.
+ */
+export async function getHostProjectKey(): Promise<string | null> {
+  try {
+    const { view } = await import('@forge/bridge');
+    const ctx = (await view.getContext()) as {
+      extension?: { project?: { key?: unknown } };
+    } | null;
+    const rawKey = ctx?.extension?.project?.key;
+    if (typeof rawKey !== 'string') return null;
+    const normalized = rawKey.trim().toUpperCase();
+    return /^[A-Z][A-Z0-9_]{0,19}$/.test(normalized) ? normalized : null;
+  } catch {
+    return null;
   }
 }
 
