@@ -40,6 +40,7 @@ describe('EvidenceService', () => {
         depth: 1,
         relationshipPath: ['ROOT', 'N1'],
         edgeIds: ['DEP-X'],
+        edgeClassifications: ['CONFIRMED'],
         alternatePathCount: 0,
         classification: 'CONFIRMED',
         evidenceIds: ['EV-DOES-NOT-EXIST'],

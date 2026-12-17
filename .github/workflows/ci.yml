@@ -4,11 +4,16 @@ on:
   push:
     branches:
       - main
+      - integration/data-clean
       - feature/ui
       - feature/data
   pull_request:
     branches:
       - main
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -40,14 +45,14 @@ jobs:
       - name: Typecheck backend and shared contracts
         run: npm run typecheck
 
-      - name: Typecheck Custom UI
+      - name: Typecheck Custom UI and UI tests
         run: npm run typecheck:ui
 
       - name: Run ESLint
         run: npm run lint
 
-      - name: Run Vitest suite
-        run: npm test
+      - name: Run Vitest suite with coverage
+        run: npm test -- --coverage
 
       - name: Run production build
         run: npm run build
