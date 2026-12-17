@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import demoDataset from '../../data/fixtures/p204-change-dataset.json';
+import { GraphRepository } from '../../src/backend/repositories/GraphRepository';
 import { InMemoryStorageAdapter } from '../../src/backend/repositories/InMemoryStorageAdapter';
 import { RemediationRepository } from '../../src/backend/repositories/RemediationRepository';
 import {
@@ -6,7 +8,7 @@ import {
   KVS_TRANSACTION_MAX_OPS,
   validateTransactionOperations,
 } from '../../src/backend/repositories/StorageAdapter';
-import type { RemediationProposal } from '../../src/shared/types';
+import type { DependencyDataset, RemediationProposal } from '../../src/shared/types';
 
 function makeProposal(id = 'PROP-EC-1', changeId = 'EC-1'): RemediationProposal {
   return {
@@ -82,5 +84,44 @@ describe('Repositories & KVS Transactions', () => {
         { type: 'set', key: 'x'.repeat(KVS_MAX_KEY_LENGTH + 1), value: 1 },
       ])
     ).toThrow(/key length/i);
+  });
+
+  it('initializes deterministically from bundled synthetic fallback on empty KVS without writing storage', async () => {
+    const storage = new InMemoryStorageAdapter();
+    const graphRepo = new GraphRepository(
+      storage,
+      demoDataset as DependencyDataset
+    );
+
+    const firstDiag = await graphRepo.getActiveDatasetDiagnostics();
+    const firstDataset = await graphRepo.getActiveDataset();
+    const secondDataset = await graphRepo.getActiveDataset();
+
+    expect(firstDiag.source).toBe('fallback');
+    expect(firstDiag.datasetId).toBe('partscope-p204-external-v1');
+    expect(firstDiag.version).toBe('1.0.0');
+    expect(firstDiag.validation.valid).toBe(true);
+    expect(firstDataset).toEqual(secondDataset);
+    expect(await storage.get('dataset:active')).toBeUndefined();
+  });
+
+  it('preserves persisted KVS active dataset precedence over fallback across repeated reads', async () => {
+    const storage = new InMemoryStorageAdapter();
+    const fallback = demoDataset as DependencyDataset;
+    const customStored: DependencyDataset = {
+      ...fallback,
+      datasetId: 'custom-persisted-dataset',
+      version: '2.1.0',
+    };
+    const graphRepo = new GraphRepository(storage, fallback);
+
+    await graphRepo.saveActiveDataset(customStored);
+    const diag = await graphRepo.getActiveDatasetDiagnostics();
+    const active = await graphRepo.getActiveDataset();
+
+    expect(diag.source).toBe('storage');
+    expect(diag.datasetId).toBe('custom-persisted-dataset');
+    expect(diag.version).toBe('2.1.0');
+    expect(active.datasetId).toBe('custom-persisted-dataset');
   });
 });

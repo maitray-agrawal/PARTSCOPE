@@ -342,7 +342,11 @@ describe('[ui-interaction] PARTSCOPE React Screens, Accessibility & Backend Cont
     // 1. Rovo availability & error handling when open() fails
     await waitFor(() => {
       expect(screen.getByText('Rovo: Available')).toBeInTheDocument();
+      expect(
+        screen.getByText('ROVO AGENT CONFIGURED · READ-ONLY ACTIONS')
+      ).toBeInTheDocument();
     });
+    expect(screen.queryByText(/Verified in site: NO/i)).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Investigate with Rovo' }));
     await waitFor(() => {
       expect(screen.getByText('[ROVO_UNAVAILABLE]')).toBeInTheDocument();
@@ -399,6 +403,9 @@ describe('[ui-interaction] PARTSCOPE React Screens, Accessibility & Backend Cont
       expect(createSpy).toHaveBeenCalledTimes(1);
       expect(screen.getAllByText(/PART-101/).length).toBeGreaterThanOrEqual(1);
     });
+    expect(
+      screen.queryByText(/Persisted remediation task retrieved from backend summary/i)
+    ).not.toBeInTheDocument();
 
     const firstIdempotencyKey = createSpy.mock.calls[0][0].idempotencyKey;
     expect(typeof firstIdempotencyKey).toBe('string');
@@ -527,5 +534,51 @@ describe('[ui-interaction] PARTSCOPE React Screens, Accessibility & Backend Cont
       screen.queryByRole('button', { name: /Create Jira Tasks/i })
     ).not.toBeInTheDocument();
     expect(getJiraCallCount()).toBe(0);
+  });
+
+  it('DecisionRoom preserves change projectKey (PSQA) when hydrating approved proposal via Rovo summary', async () => {
+    const user = userEvent.setup();
+    const { service } = createBackendBackedService({
+      fallbackDataset: externalP204Dataset as DependencyDataset,
+    });
+
+    const reg = await service.registerChange({
+      changeReference: 'PCN-HYDRATE-PSQA',
+      supplier: 'Synthetic Auto',
+      oldComponentId: 'P-204',
+      proposedComponentId: 'P-204B',
+      summary: 'Hydrated projectKey preservation check',
+      projectKey: 'PSQA',
+    });
+    const change = reg.data!.change;
+    await service.analyzeChange({ changeId: change.id });
+    const prop = await service.proposeRemediation({
+      changeId: change.id,
+      targetProjectKey: 'PSQA',
+    });
+    await service.recordRemediationDecision({
+      changeId: change.id,
+      proposalId: prop.data!.proposal.id,
+      decision: 'APPROVE',
+    });
+
+    const refreshedAsm = (await service.getAssessment({ changeId: change.id })).data!
+      .assessment;
+
+    render(
+      <DecisionRoom
+        service={service}
+        change={change}
+        assessment={refreshedAsm}
+        rovoChecker={async () => true}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Create Jira Tasks/i })).toBeInTheDocument();
+    });
+    await user.click(screen.getByRole('button', { name: /Create Jira Tasks/i }));
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText(/in project PSQA\./i)).toBeInTheDocument();
   });
 });

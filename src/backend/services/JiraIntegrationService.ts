@@ -93,9 +93,13 @@ function deriveBrowseUrl(selfUrl: unknown, issueKey: string): string | null {
     return null;
   }
   try {
-    const origin = new URL(selfUrl).origin;
-    if (origin && origin !== 'null') {
-      return `${origin}/browse/${issueKey}`;
+    const parsed = new URL(selfUrl);
+    if (
+      parsed.origin &&
+      parsed.origin !== 'null' &&
+      parsed.hostname.toLowerCase() !== 'api.atlassian.com'
+    ) {
+      return `${parsed.origin}/browse/${issueKey}`;
     }
     return null;
   } catch {
