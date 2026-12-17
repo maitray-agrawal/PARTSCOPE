@@ -3,7 +3,9 @@ import {
   createMockService,
   createPartscopeService,
   DEFAULT_SERVICE_MODE,
+  resolveServiceMode,
 } from '../../src/frontend/src/services';
+import type { Assessment } from '../../src/shared/types';
 import {
   buildDependencyGraphModel,
   buildEvidenceMatrixRows,
@@ -300,5 +302,66 @@ describe('PARTSCOPE mock service and selectors', () => {
     expect(rovoOk.data?.potentialFindingsCount).toBeGreaterThan(0);
     expect(rovoOk.data?.unknownFindingsCount).toBeGreaterThan(0);
     expect(rovoOk.data?.guardrails.length).toBeGreaterThan(0);
+  });
+
+  it('enforces Forge mode in production builds and preserves per-edge graph classifications', () => {
+    expect(resolveServiceMode({ PROD: true })).toBe('forge');
+    expect(
+      resolveServiceMode({ PROD: true, VITE_PARTSCOPE_SERVICE_MODE: 'forge' })
+    ).toBe('forge');
+    expect(() =>
+      resolveServiceMode({ PROD: true, VITE_PARTSCOPE_SERVICE_MODE: 'mock' })
+    ).toThrow(/forbidden in production/i);
+    expect(resolveServiceMode({ PROD: false })).toBe('mock');
+
+    const syntheticAssessment: Assessment = {
+      id: 'ASM-EDGE-1',
+      changeId: 'EC-EDGE-1',
+      rootComponentId: 'COMP-ROOT',
+      analyzedAt: '2026-12-16T00:00:00.000Z',
+      findings: [
+        {
+          id: 'F-UC',
+          nodeId: 'VAR-FINAL',
+          node: {
+            id: 'VAR-FINAL',
+            code: 'VAR-FINAL',
+            name: 'Final Variant',
+            type: 'VEHICLE_VARIANT',
+          },
+          depth: 2,
+          relationshipPath: ['COMP-ROOT', 'COMP-MID', 'VAR-FINAL'],
+          edgeIds: ['E-UNKNOWN-1', 'E-CONF-2'],
+          edgeClassifications: ['UNKNOWN', 'CONFIRMED'],
+          alternatePathCount: 0,
+          classification: 'UNKNOWN',
+          evidenceIds: [],
+          evidenceStatusSummary: 'MISSING',
+          rationale: 'Uncertain root leg.',
+        },
+      ],
+      evidence: [],
+      summaryCounts: {
+        totalFindings: 1,
+        byNodeType: {
+          COMPONENT: 0,
+          VEHICLE_VARIANT: 1,
+          SPECIFICATION: 0,
+          VALIDATION_PROCEDURE: 0,
+          QUALITY_INVESTIGATION: 0,
+        },
+        byClassification: { CONFIRMED: 0, POTENTIAL: 0, UNKNOWN: 1 },
+        byEvidenceStatus: { CURRENT: 0, OUTDATED: 0, MISSING: 1, CONFLICTING: 0 },
+        evidenceGapCount: 1,
+      },
+      approvalStatus: 'PENDING',
+      createdJiraIssueKeys: [],
+      warnings: [],
+    };
+
+    const graph = buildDependencyGraphModel(syntheticAssessment);
+    const byEdgeId = new Map(graph.edges.map((e) => [e.id, e]));
+    expect(byEdgeId.get('E-UNKNOWN-1')?.classification).toBe('UNKNOWN');
+    expect(byEdgeId.get('E-CONF-2')?.classification).toBe('CONFIRMED');
   });
 });

@@ -209,4 +209,119 @@ describe('ImpactEngine', () => {
       true
     );
   });
+
+  it('preserves per-edge classifications along best paths including POTENTIAL->CONFIRMED and UNKNOWN->CONFIRMED', () => {
+    const dataset: DependencyDataset = {
+      datasetId: 'edge-fidelity-test',
+      version: '1.0.0',
+      nodes: [
+        { id: 'ROOT', code: 'ROOT', name: 'Root', type: 'COMPONENT' },
+        { id: 'M-CONF', code: 'M-CONF', name: 'Confirmed Mid', type: 'COMPONENT' },
+        { id: 'M-POT', code: 'M-POT', name: 'Potential Mid', type: 'COMPONENT' },
+        { id: 'M-UNK', code: 'M-UNK', name: 'Unknown Mid', type: 'COMPONENT' },
+        { id: 'T-CP', code: 'T-CP', name: 'Confirmed then Potential', type: 'VEHICLE_VARIANT' },
+        { id: 'T-PC', code: 'T-PC', name: 'Potential then Confirmed', type: 'VEHICLE_VARIANT' },
+        { id: 'T-UC', code: 'T-UC', name: 'Unknown then Confirmed', type: 'VEHICLE_VARIANT' },
+        { id: 'T-STRONG', code: 'T-STRONG', name: 'Multi Path Target', type: 'SPECIFICATION' },
+      ],
+      dependencies: [
+        {
+          id: 'E-RC',
+          sourceId: 'ROOT',
+          targetId: 'M-CONF',
+          relationType: 'USED_IN',
+          classification: 'CONFIRMED',
+          evidenceIds: [],
+        },
+        {
+          id: 'E-CP',
+          sourceId: 'M-CONF',
+          targetId: 'T-CP',
+          relationType: 'USED_IN',
+          classification: 'POTENTIAL',
+          evidenceIds: [],
+        },
+        {
+          id: 'E-RP',
+          sourceId: 'ROOT',
+          targetId: 'M-POT',
+          relationType: 'USED_IN',
+          classification: 'POTENTIAL',
+          evidenceIds: [],
+        },
+        {
+          id: 'E-PC',
+          sourceId: 'M-POT',
+          targetId: 'T-PC',
+          relationType: 'USED_IN',
+          classification: 'CONFIRMED',
+          evidenceIds: [],
+        },
+        {
+          id: 'E-RU',
+          sourceId: 'ROOT',
+          targetId: 'M-UNK',
+          relationType: 'INVESTIGATED_IN',
+          classification: 'UNKNOWN',
+          evidenceIds: [],
+        },
+        {
+          id: 'E-UC',
+          sourceId: 'M-UNK',
+          targetId: 'T-UC',
+          relationType: 'GOVERNED_BY',
+          classification: 'CONFIRMED',
+          evidenceIds: [],
+        },
+        // Shorter POTENTIAL path vs longer CONFIRMED path to T-STRONG
+        {
+          id: 'E-SHORT-POT',
+          sourceId: 'ROOT',
+          targetId: 'T-STRONG',
+          relationType: 'GOVERNED_BY',
+          classification: 'POTENTIAL',
+          evidenceIds: ['EV-P'],
+        },
+        {
+          id: 'E-LONG-CONF',
+          sourceId: 'M-CONF',
+          targetId: 'T-STRONG',
+          relationType: 'GOVERNED_BY',
+          classification: 'CONFIRMED',
+          evidenceIds: ['EV-C'],
+        },
+      ],
+      evidence: [],
+    };
+
+    const run1 = engine.traverse(dataset, 'ROOT');
+    const run2 = engine.traverse(dataset, 'ROOT');
+    expect(run1).toEqual(run2);
+
+    const byNode = new Map(run1.findings.map((f) => [f.nodeId, f]));
+
+    const tcp = byNode.get('T-CP')!;
+    expect(tcp.edgeIds).toEqual(['E-RC', 'E-CP']);
+    expect(tcp.edgeClassifications).toEqual(['CONFIRMED', 'POTENTIAL']);
+    expect(tcp.classification).toBe('POTENTIAL');
+
+    const tpc = byNode.get('T-PC')!;
+    expect(tpc.edgeIds).toEqual(['E-RP', 'E-PC']);
+    expect(tpc.edgeClassifications).toEqual(['POTENTIAL', 'CONFIRMED']);
+    expect(tpc.classification).toBe('POTENTIAL');
+
+    const tuc = byNode.get('T-UC')!;
+    expect(tuc.edgeIds).toEqual(['E-RU', 'E-UC']);
+    expect(tuc.edgeClassifications).toEqual(['UNKNOWN', 'CONFIRMED']);
+    expect(tuc.classification).toBe('UNKNOWN');
+
+    // Stronger CONFIRMED path replaces POTENTIAL path AND updates edgeIds + edgeClassifications in lockstep
+    const tstrong = byNode.get('T-STRONG')!;
+    expect(tstrong.classification).toBe('CONFIRMED');
+    expect(tstrong.edgeIds).toEqual(['E-RC', 'E-LONG-CONF']);
+    expect(tstrong.edgeClassifications).toEqual(['CONFIRMED', 'CONFIRMED']);
+    expect(tstrong.edgeClassifications).toHaveLength(tstrong.edgeIds.length);
+    expect(tstrong.alternatePathCount).toBe(1);
+    expect(tstrong.evidenceIds).toEqual(['EV-C', 'EV-P']);
+  });
 });

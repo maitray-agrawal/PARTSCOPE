@@ -12,5 +12,17 @@
     "isolatedModules": true,
     "noEmit": false
   },
-  "include": ["src/index.ts", "src/shared/**/*.ts", "src/engine/**/*.ts", "src/backend/**/*.ts", "src/rovo/**/*.ts", "tests/**/*.ts"]
+  "include": [
+    "src/index.ts",
+    "src/shared/**/*.ts",
+    "src/engine/**/*.ts",
+    "src/backend/**/*.ts",
+    "src/rovo/**/*.ts",
+    "tests/backend/**/*.ts",
+    "tests/contract/**/*.ts",
+    "tests/integration/**/*.ts",
+    "tests/fixtures/**/*.ts",
+    "tests/performance/**/*.ts"
+  ],
+  "exclude": ["src/frontend/**", "tests/frontend/**"]
 }

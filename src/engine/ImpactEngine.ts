@@ -56,6 +56,7 @@ interface TraversalState {
   depth: number;
   pathNodeIds: string[];
   pathEdgeIds: string[];
+  pathEdgeClassifications: RelationshipClassification[];
   pathEvidenceIds: string[];
   classification: RelationshipClassification;
 }
@@ -67,6 +68,7 @@ interface AccumulatedNodeRecord {
   bestClassification: RelationshipClassification;
   bestPathNodeIds: string[];
   bestEdgeIds: string[];
+  bestEdgeClassifications: RelationshipClassification[];
   evidenceIds: Set<string>;
   alternatePathCount: number;
   pathEdgeSummaries: string[];
@@ -156,6 +158,7 @@ export class ImpactEngine {
         depth: 0,
         pathNodeIds: [rootNode.id],
         pathEdgeIds: [],
+        pathEdgeClassifications: [],
         pathEvidenceIds: [],
         classification: 'CONFIRMED',
       },
@@ -190,6 +193,10 @@ export class ImpactEngine {
         const nextDepth = current.depth + 1;
         const nextPathNodeIds = [...current.pathNodeIds, targetNode.id];
         const nextEdgeIds = [...current.pathEdgeIds, edge.id];
+        const nextEdgeClassifications = [
+          ...current.pathEdgeClassifications,
+          edge.classification,
+        ];
         const nextEvidenceIds = [
           ...current.pathEvidenceIds,
           ...edge.evidenceIds,
@@ -206,6 +213,7 @@ export class ImpactEngine {
             bestClassification: nextClassification,
             bestPathNodeIds: nextPathNodeIds,
             bestEdgeIds: nextEdgeIds,
+            bestEdgeClassifications: nextEdgeClassifications,
             evidenceIds: new Set(nextEvidenceIds),
             alternatePathCount: 0,
             pathEdgeSummaries: [pathSummary],
@@ -232,6 +240,7 @@ export class ImpactEngine {
             existing.bestClassification = nextClassification;
             existing.bestPathNodeIds = nextPathNodeIds;
             existing.bestEdgeIds = nextEdgeIds;
+            existing.bestEdgeClassifications = nextEdgeClassifications;
           }
         }
 
@@ -248,6 +257,7 @@ export class ImpactEngine {
           depth: nextDepth,
           pathNodeIds: nextPathNodeIds,
           pathEdgeIds: nextEdgeIds,
+          pathEdgeClassifications: nextEdgeClassifications,
           pathEvidenceIds: nextEvidenceIds,
           classification: nextClassification,
         });
@@ -292,6 +302,7 @@ export class ImpactEngine {
         depth: rec.bestDepth,
         relationshipPath: rec.bestPathNodeIds,
         edgeIds: rec.bestEdgeIds,
+        edgeClassifications: rec.bestEdgeClassifications,
         alternatePathCount: rec.alternatePathCount,
         classification: rec.bestClassification,
         evidenceIds,

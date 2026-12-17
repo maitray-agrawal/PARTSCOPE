@@ -117,6 +117,7 @@ export interface ImpactFinding {
   depth: number;
   relationshipPath: string[];
   edgeIds: string[];
+  edgeClassifications: RelationshipClassification[];
   alternatePathCount: number;
   classification: RelationshipClassification;
   evidenceIds: string[];

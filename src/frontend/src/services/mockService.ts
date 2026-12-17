@@ -186,6 +186,7 @@ function buildAssessmentFromDataset(
     nodeId: string;
     path: string[];
     edgeIds: string[];
+    edgeClassifications: RelationshipClassification[];
     classification: RelationshipClassification;
     evidenceIds: string[];
   }
@@ -193,7 +194,9 @@ function buildAssessmentFromDataset(
   interface AggregatedNode {
     primaryPath: string[];
     primaryEdgeIds: string[];
+    edgeClassifications: RelationshipClassification[];
     depth: number;
+    rank: number;
     classification: RelationshipClassification;
     evidenceIds: Set<string>;
     alternatePathCount: number;
@@ -208,6 +211,7 @@ function buildAssessmentFromDataset(
       nodeId: change.oldComponentId,
       path: [change.oldComponentId],
       edgeIds: [],
+      edgeClassifications: [],
       classification: 'CONFIRMED',
       evidenceIds: [],
     },
@@ -229,10 +233,16 @@ function buildAssessmentFromDataset(
 
       const nextPath = [...current.path, dep.targetId];
       const nextEdges = [...current.edgeIds, dep.id];
+      const nextEdgeClassifications = [
+        ...current.edgeClassifications,
+        dep.classification,
+      ];
       const nextClassification = combinePathClassification(
         current.classification,
         dep.classification
       );
+      const nextRank = CLASSIFICATION_PATH_WEAKNESS_RANK[nextClassification];
+      const nextDepth = nextPath.length - 1;
       const nextEvidence = [...current.evidenceIds, ...dep.evidenceIds];
       const existing = aggregated.get(dep.targetId);
 
@@ -240,7 +250,9 @@ function buildAssessmentFromDataset(
         aggregated.set(dep.targetId, {
           primaryPath: nextPath,
           primaryEdgeIds: nextEdges,
-          depth: nextPath.length - 1,
+          edgeClassifications: nextEdgeClassifications,
+          depth: nextDepth,
+          rank: nextRank,
           classification: nextClassification,
           evidenceIds: new Set(nextEvidence),
           alternatePathCount: 0,
@@ -248,10 +260,17 @@ function buildAssessmentFromDataset(
         });
       } else {
         existing.alternatePathCount += 1;
-        existing.classification = chooseStrongerAcrossPaths(
-          existing.classification,
-          nextClassification
-        );
+        const isBetterRank = nextRank < existing.rank;
+        const isSameRankShorter =
+          nextRank === existing.rank && nextDepth < existing.depth;
+        if (isBetterRank || isSameRankShorter) {
+          existing.primaryPath = nextPath;
+          existing.primaryEdgeIds = nextEdges;
+          existing.edgeClassifications = nextEdgeClassifications;
+          existing.depth = nextDepth;
+          existing.rank = nextRank;
+          existing.classification = nextClassification;
+        }
         for (const evId of nextEvidence) {
           existing.evidenceIds.add(evId);
         }
@@ -264,6 +283,7 @@ function buildAssessmentFromDataset(
         nodeId: dep.targetId,
         path: nextPath,
         edgeIds: nextEdges,
+        edgeClassifications: nextEdgeClassifications,
         classification: nextClassification,
         evidenceIds: nextEvidence,
       });
@@ -294,6 +314,7 @@ function buildAssessmentFromDataset(
       depth: record.depth,
       relationshipPath: record.primaryPath,
       edgeIds: record.primaryEdgeIds,
+      edgeClassifications: record.edgeClassifications,
       alternatePathCount: record.alternatePathCount,
       classification: record.classification,
       evidenceIds,

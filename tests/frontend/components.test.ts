@@ -85,6 +85,7 @@ describe('PARTSCOPE reusable UI components', () => {
       depth: 1,
       relationshipPath: ['COMP-P-204', 'SPEC-HV-012'],
       edgeIds: ['DEP-05'],
+      edgeClassifications: ['CONFIRMED'],
       alternatePathCount: 1,
       classification: 'CONFIRMED',
       evidenceIds: ['EV-SPEC-201', 'EV-CONFLICT-401'],

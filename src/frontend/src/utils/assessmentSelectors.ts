@@ -190,14 +190,14 @@ export function buildDependencyGraphModel(
     for (let i = 0; i < finding.relationshipPath.length - 1; i += 1) {
       const sourceId = finding.relationshipPath[i];
       const targetId = finding.relationshipPath[i + 1];
-      const edgeKey = `${sourceId}->${targetId}`;
-      const existingEdge = edgeMap.get(edgeKey);
-      const edgeClassification =
-        targetId === finding.nodeId ? finding.classification : 'CONFIRMED';
+      const edgeId = finding.edgeIds[i] ?? `${sourceId}->${targetId}`;
+      const existingEdge = edgeMap.get(edgeId);
+      const edgeClassification: RelationshipClassification =
+        finding.edgeClassifications[i] ?? 'UNKNOWN';
 
       if (!existingEdge) {
-        edgeMap.set(edgeKey, {
-          id: finding.edgeIds[i] ?? edgeKey,
+        edgeMap.set(edgeId, {
+          id: edgeId,
           sourceId,
           targetId,
           classification: edgeClassification,
@@ -459,6 +459,24 @@ export function describeApiError(error?: ApiError): {
     case 'VALIDATION_ERROR':
       return {
         title: 'Validation error',
+        message: error.message,
+        code: error.code,
+      };
+    case 'TRAVERSAL_LIMIT_EXCEEDED':
+      return {
+        title: 'Assessment incomplete (graph complexity limit)',
+        message: `${error.message} No partial findings were persisted.`,
+        code: error.code,
+      };
+    case 'NOT_FOUND':
+      return {
+        title: 'Record not found',
+        message: error.message,
+        code: error.code,
+      };
+    case 'STORAGE_ERROR':
+      return {
+        title: 'Storage error',
         message: error.message,
         code: error.code,
       };
