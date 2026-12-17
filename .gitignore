@@ -1,10 +1,9 @@
-﻿# Dependencies
+# Dependencies
 node_modules/
 src/frontend/node_modules/
 
 # Atlassian Forge local & deployment state
 .forge/
-.forgeignore
 
 # Build & bundle outputs
 dist/

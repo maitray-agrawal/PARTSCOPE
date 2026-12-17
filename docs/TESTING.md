@@ -47,4 +47,4 @@ forge lint              # Authenticated Forge manifest validation
 ## 4. Test Boundaries
 
 - Vitest suites use `InMemoryStorageAdapter` and deterministic mocked `JiraClient` / HTTP stubs; they prove domain logic, contracts, and UI flows, **not** live Jira tenant behavior.
-- Live Jira/Rovo behavior requires interactive execution inside an Atlassian Cloud tenant (previously exercised on `one-atlas-euxm.atlassian.net`; independent clean-site acceptance procedure documented in `PARTSCOPE-Manual-Clean-Site-Acceptance.md`).
+- Live Jira/Rovo behavior requires interactive execution inside an Atlassian Cloud tenant (previously exercised on `one-atlas-euxm.atlassian.net`; independent clean-site acceptance procedure documented in [`JUDGE_ACCEPTANCE.md`](JUDGE_ACCEPTANCE.md)).
