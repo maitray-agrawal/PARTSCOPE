@@ -71,7 +71,8 @@ Each task preserves its individual `approvalState` (`PROPOSED`, `APPROVED`, `REJ
 Returned by `get-assessment-context` (`rovoGetAssessment`) and resolver `investigateWithRovo`:
 
 - `available`: `boolean` (`true`)
-- `verifiedInSite`: `boolean` (`false` until live Rovo workspace verification succeeds)
+- `manifestConfigured`: `boolean` (`true`)
+- `runtimeAvailabilityMode`: `'JIRA_RUNTIME_BRIDGE'`
 - `statusMessage`: `string`
 - `changeId`: `string`
 - `summary`: `string`

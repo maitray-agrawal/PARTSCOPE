@@ -47,7 +47,8 @@ describe('Frontend/Backend Resolver Contracts & Health Diagnostics', () => {
     expect(healthy.data?.datasetDependencyCount).toBe(8);
     expect(healthy.data?.datasetEvidenceCount).toBe(6);
     expect(healthy.data?.rovoConfiguredInManifest).toBe(true);
-    expect(healthy.data?.rovoVerifiedInSite).toBe(false);
+    expect(healthy.data?.rovoAvailabilityMode).toBe('JIRA_RUNTIME_BRIDGE');
+    expect(healthy.data).not.toHaveProperty('rovoVerifiedInSite');
 
     // Invalid stored dataset surfaces INVALID health status without crashing or mutating storage
     await storage.set('dataset:active', {

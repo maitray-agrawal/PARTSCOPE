@@ -55,7 +55,10 @@ describe('Rovo Read-Only Integration & Privacy', () => {
     const data = res.data!;
 
     expect(data.available).toBe(true);
-    expect(data.verifiedInSite).toBe(false);
+    expect(data.manifestConfigured).toBe(true);
+    expect(data.runtimeAvailabilityMode).toBe('JIRA_RUNTIME_BRIDGE');
+    expect(data.statusMessage).toContain('rovo.isEnabled()');
+    expect(data).not.toHaveProperty('verifiedInSite');
     expect(data.confirmedFindingsCount).toBe(5);
     expect(data.potentialFindingsCount).toBe(1);
     expect(data.unknownFindingsCount).toBe(1);
@@ -158,6 +161,7 @@ describe('Rovo Read-Only Integration & Privacy', () => {
 
     expect(remRes.data).not.toHaveProperty('proposal');
     expect(remRes.data?.remediationSummary?.proposalId).toBe(proposal.id);
+    expect(remRes.data?.remediationSummary?.targetProjectKey).toBe('ENG');
     expect(remRes.data?.remediationSummary?.status).toBe('CREATED');
     expect(remRes.data?.remediationSummary?.approvalRequired).toBe(false);
     expect(remRes.data?.remediationSummary?.createdJiraIssueKeys).toEqual(['ENG-501']);

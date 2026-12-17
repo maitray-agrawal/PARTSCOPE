@@ -72,6 +72,5 @@ forge tunnel
 
 ## 5. Known Limitations & Rovo Status
 
-- **Forge CLI / Site Verification:** `@forge/cli` is not pre-installed in the automated build environment and no Atlassian API token/site login is configured. Consequently, `forge register`, `forge lint`, `forge deploy`, and `forge install` must be executed by Maitray with Atlassian credentials.
-- **Rovo Entitlement:** `rovo:agent` (`partscope-change-analyst`) and three read-only `GET` `action` modules are declared in `manifest.yml` and backed by `src/rovo/`. Live Rovo workspace entitlement and chat invocation remain **unverified** until deployed to a Rovo-enabled Atlassian site. If Rovo is unavailable on the target site, the deterministic impact engine, Evidence Matrix, and Jira remediation workflow operate independently without disruption.
-- **Dataset:** Backend currently ships an internal synthetic seed (`src/backend/fixtures/syntheticSeed.ts`) until Satwik's `feature/data` PR is merged into `main`.
+- **Rovo Entitlement:** `rovo:agent` (`partscope-change-analyst`) and three read-only `GET` `action` modules are declared in `manifest.yml` and backed by `src/rovo/`. Live Rovo workspace availability depends on the target Jira site's Rovo entitlement (`rovo.isEnabled()` via `@forge/bridge`). When unavailable, the deterministic impact engine, Evidence Matrix, `Preview Rovo Context`, and Jira remediation workflow operate independently without disruption.
+- **Dataset:** Primary synthetic dataset is loaded from [`data/fixtures/p204-change-dataset.json`](../data/fixtures/p204-change-dataset.json) via [`GraphRepository.ts`](../src/backend/repositories/GraphRepository.ts), with [`src/backend/fixtures/syntheticSeed.ts`](../src/backend/fixtures/syntheticSeed.ts) retained as a unit-test fallback seed.

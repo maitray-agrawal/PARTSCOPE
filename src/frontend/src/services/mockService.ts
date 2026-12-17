@@ -12,6 +12,7 @@ import type {
   RovoEvidenceRecord,
   RovoFindingView,
   RovoRemediationSummary,
+  UpdateProposalProjectRequest,
 } from '../../../shared/api';
 import {
   CLASSIFICATION_PATH_WEAKNESS_RANK,
@@ -523,6 +524,8 @@ function toSanitizedRemediationSummary(
 
   return {
     proposalId: proposal.id,
+    targetProjectKey:
+      proposal.targetProjectKey ?? proposal.tasks[0]?.targetProjectKey ?? null,
     status: proposal.status,
     approvalRequired,
     taskCount: proposal.tasks.length,
@@ -573,7 +576,7 @@ export function createMockService(
         storageReady: true,
         datasetNodeCount: MOCK_DEPENDENCY_DATASET.nodes.length,
         rovoConfiguredInManifest: true,
-        rovoVerifiedInSite: false,
+        rovoAvailabilityMode: 'JIRA_RUNTIME_BRIDGE',
         activeDatasetId: MOCK_DEPENDENCY_DATASET.datasetId,
         activeDatasetVersion: MOCK_DEPENDENCY_DATASET.version,
         datasetValidationStatus: 'VALID',
@@ -784,9 +787,9 @@ export function createMockService(
         );
       }
 
-      const targetProjectKey = payload.targetProjectKey.trim();
-      if (!targetProjectKey) {
-        return fail('VALIDATION_ERROR', 'Target Jira project key is required.');
+      const targetProjectKey = payload.targetProjectKey.trim().toUpperCase();
+      if (!/^[A-Z][A-Z0-9_]{0,19}$/.test(targetProjectKey)) {
+        return fail('VALIDATION_ERROR', 'Target Jira project key is invalid.');
       }
 
       const now = new Date().toISOString();
@@ -800,6 +803,7 @@ export function createMockService(
         id: proposalId,
         changeId: payload.changeId,
         assessmentId: assessment.id,
+        targetProjectKey,
         createdAt: now,
         updatedAt: now,
         status: 'PENDING_APPROVAL',
@@ -814,6 +818,71 @@ export function createMockService(
       change.status = 'IN_REVIEW';
       change.updatedAt = now;
       assessment.approvalStatus = 'PROPOSED';
+
+      return ok({ proposal: clone(proposal) });
+    },
+
+    async updateProposalProject(payload: UpdateProposalProjectRequest) {
+      await wait(delayMs);
+      if (faultMode === 'api_error') {
+        return fail('STORAGE_ERROR', 'Simulated API failure updating target project.');
+      }
+      if (faultMode === 'permission_denied') {
+        return fail(
+          'PERMISSION_DENIED',
+          'Permission denied: caller is not authorized to change target project.'
+        );
+      }
+
+      const targetProjectKey = payload.targetProjectKey.trim().toUpperCase();
+      if (!/^[A-Z][A-Z0-9_]{0,19}$/.test(targetProjectKey)) {
+        return fail('VALIDATION_ERROR', 'Target Jira project key is invalid.');
+      }
+
+      const proposal = proposals.get(payload.changeId);
+      const assessment = assessments.get(payload.changeId);
+      if (!proposal || !assessment || proposal.id !== payload.proposalId) {
+        return fail(
+          'NOT_FOUND',
+          `Remediation proposal '${payload.proposalId}' not found for change '${payload.changeId}'.`
+        );
+      }
+
+      const hasCreatedTask = proposal.tasks.some(
+        (t) => t.approvalState === 'CREATED' || Boolean(t.jiraIssueKey)
+      );
+      if (
+        hasCreatedTask ||
+        proposal.status === 'CREATED' ||
+        proposal.status === 'PARTIALLY_CREATED' ||
+        proposal.status === 'REJECTED'
+      ) {
+        return fail(
+          'CONFLICT',
+          `Cannot update target Jira project when proposal is '${proposal.status}'.`
+        );
+      }
+
+      const now = new Date().toISOString();
+      const requiresReapproval =
+        proposal.status === 'APPROVED' || proposal.status === 'FAILED';
+      proposal.targetProjectKey = targetProjectKey;
+      proposal.status = 'PENDING_APPROVAL';
+      proposal.approvedBy = null;
+      proposal.approvedAt = null;
+      proposal.updatedAt = now;
+      for (const task of proposal.tasks) {
+        task.targetProjectKey = targetProjectKey;
+        task.lastError = null;
+        if (requiresReapproval) {
+          task.approvalState = 'PROPOSED';
+        }
+      }
+      if (requiresReapproval) {
+        assessment.approvalStatus = 'PROPOSED';
+        delete assessment.approvedBy;
+        delete assessment.approvedAt;
+      }
 
       return ok({ proposal: clone(proposal) });
     },
@@ -1124,9 +1193,10 @@ export function createMockService(
 
       const investigation: RovoContextInvestigation = {
         available: true,
-        verifiedInSite: false,
+        manifestConfigured: true,
+        runtimeAvailabilityMode: 'JIRA_RUNTIME_BRIDGE',
         statusMessage:
-          'Simulated read-only Rovo summary over retrieved synthetic PARTSCOPE records (not verified in live Jira site).',
+          'Simulated read-only Rovo summary over retrieved synthetic PARTSCOPE records; runtime availability is checked by the Jira runtime.',
         changeId: change.id,
         summary: change.summary,
         confirmedFindingsCount: assessment.summaryCounts.byClassification.CONFIRMED,

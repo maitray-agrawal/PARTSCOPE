@@ -16,6 +16,7 @@ import { StateBlock } from '../components/StateBlock';
 import { StatusBadge } from '../components/StatusBadge';
 import {
   checkRovoEnabled,
+  getHostProjectKey,
   openPartscopeRovoChat,
   type PartscopeService,
 } from '../services';
@@ -42,6 +43,7 @@ export interface DecisionRoomProps {
   onBackToImpact?: () => void;
   rovoChecker?: () => Promise<boolean>;
   rovoOpener?: (prompt: string) => Promise<boolean>;
+  hostProjectKeyResolver?: () => Promise<string | null>;
 }
 
 export function buildRovoInvestigationPrompt(change: EngineeringChange): string {
@@ -77,10 +79,15 @@ function hydrateProposalFromSummary(
   changeId: string,
   assessmentId: string,
   summary: RovoRemediationSummary,
-  fallbackProjectKey = 'PART'
+  fallbackProjectKey = ''
 ): RemediationProposal {
-  const normalizedProjectKey =
-    fallbackProjectKey.trim().toUpperCase() || 'PART';
+  const normalizedProjectKey = (
+    summary.targetProjectKey ??
+    fallbackProjectKey ??
+    ''
+  )
+    .trim()
+    .toUpperCase();
   const tasks: RemediationTask[] = summary.tasks.map((t) => ({
     id: t.id,
     proposalId: summary.proposalId,
@@ -102,6 +109,7 @@ function hydrateProposalFromSummary(
     id: summary.proposalId,
     changeId,
     assessmentId,
+    ...(normalizedProjectKey ? { targetProjectKey: normalizedProjectKey } : {}),
     createdAt: '',
     updatedAt: '',
     status: summary.status as RemediationProposal['status'],
@@ -129,6 +137,7 @@ export function DecisionRoom({
   onBackToImpact,
   rovoChecker = checkRovoEnabled,
   rovoOpener = openPartscopeRovoChat,
+  hostProjectKeyResolver = getHostProjectKey,
 }: DecisionRoomProps) {
   const [assessment, setAssessment] = useState<Assessment | null>(
     propAssessment ?? null
@@ -139,9 +148,11 @@ export function DecisionRoom({
   const [contextError, setContextError] = useState<ApiError | null>(null);
 
   const [targetProjectKey, setTargetProjectKey] = useState<string>(
-    change?.projectKey?.trim().toUpperCase() || 'PART'
+    change?.projectKey?.trim().toUpperCase() || ''
   );
   const [projectKeyError, setProjectKeyError] = useState<string | null>(null);
+  const [updatingProjectKey, setUpdatingProjectKey] = useState<boolean>(false);
+  const projectKeyEditedRef = useRef<boolean>(false);
 
   const [proposal, setProposal] = useState<RemediationProposal | null>(
     initialProposal
@@ -192,6 +203,16 @@ export function DecisionRoom({
   const syncProposalSelection = useCallback((nextProposal: RemediationProposal) => {
     proposalRef.current = nextProposal;
     setProposal(nextProposal);
+    const proposalKey = (
+      nextProposal.targetProjectKey ??
+      nextProposal.tasks[0]?.targetProjectKey ??
+      ''
+    )
+      .trim()
+      .toUpperCase();
+    if (proposalKey) {
+      setTargetProjectKey(proposalKey);
+    }
     const selectable = nextProposal.tasks
       .filter(
         (t) => t.approvalState === 'PROPOSED' || t.approvalState === 'APPROVED'
@@ -230,16 +251,46 @@ export function DecisionRoom({
   }, [change, rovoChecker]);
 
   const hydratedFallbackProjectKey =
-    change?.projectKey?.trim().toUpperCase() || 'PART';
+    change?.projectKey?.trim().toUpperCase() || '';
 
   useEffect(() => {
-    setTargetProjectKey(change?.projectKey?.trim().toUpperCase() || 'PART');
+    const initialKey = change?.projectKey?.trim().toUpperCase() || '';
+    projectKeyEditedRef.current = false;
+    setTargetProjectKey(initialKey);
     setProjectKeyError(null);
+    setActionError(null);
+    setLastCreationResult(null);
+    setRovoPreview(null);
     if (!change || proposalRef.current?.changeId !== change.id) {
       proposalRef.current = initialProposal;
       setProposal(initialProposal);
     }
-  }, [change, initialProposal]);
+
+    if (!change || initialKey || initialProposal) {
+      return;
+    }
+
+    let cancelled = false;
+    void (async () => {
+      try {
+        const hostKey = await hostProjectKeyResolver();
+        if (
+          !cancelled &&
+          mountedRef.current &&
+          hostKey &&
+          !projectKeyEditedRef.current
+        ) {
+          setTargetProjectKey((prev) => prev || hostKey);
+        }
+      } catch {
+        // Global page or outside-Jira environments require explicit target project input
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [change, hostProjectKeyResolver, initialProposal]);
 
   // Load assessment & hydrate existing persisted proposal summary when needed
   useEffect(() => {
@@ -449,9 +500,15 @@ export function DecisionRoom({
   const handleProposeRemediation = async () => {
     if (!change || proposing) return;
     const normalizedKey = targetProjectKey.trim().toUpperCase();
+    if (!normalizedKey) {
+      setProjectKeyError(
+        'Enter an existing Jira project key from your site (e.g. ENG, KAN) before proposing remediation tasks.'
+      );
+      return;
+    }
     if (!PROJECT_KEY_PATTERN.test(normalizedKey)) {
       setProjectKeyError(
-        'Enter a valid uppercase Jira project key (e.g. PART, ENG).'
+        'Enter a valid uppercase Jira project key (1–20 letters, digits, or underscores starting with A–Z).'
       );
       return;
     }
@@ -491,6 +548,60 @@ export function DecisionRoom({
     } finally {
       if (mountedRef.current) {
         setProposing(false);
+      }
+    }
+  };
+
+  const handleUpdateProposalProject = async () => {
+    if (!change || !proposal || updatingProjectKey || creatingJira) return;
+    const normalizedKey = targetProjectKey.trim().toUpperCase();
+    if (!normalizedKey) {
+      setProjectKeyError('Enter an existing Jira project key (e.g. ENG, KAN).');
+      return;
+    }
+    if (!PROJECT_KEY_PATTERN.test(normalizedKey)) {
+      setProjectKeyError(
+        'Enter a valid uppercase Jira project key (1–20 letters, digits, or underscores starting with A–Z).'
+      );
+      return;
+    }
+
+    setProjectKeyError(null);
+    setActionError(null);
+    setLastCreationResult(null);
+    setUpdatingProjectKey(true);
+
+    try {
+      const res = await service.updateProposalProject({
+        changeId: change.id,
+        proposalId: proposal.id,
+        targetProjectKey: normalizedKey,
+      });
+      if (!mountedRef.current) return;
+
+      if (!res.ok || !res.data) {
+        setActionError(
+          res.error ?? {
+            code: 'INTERNAL_ERROR',
+            message: 'Failed to update target Jira project key.',
+          }
+        );
+        return;
+      }
+
+      syncProposalSelection(res.data.proposal);
+    } catch (err: unknown) {
+      if (!mountedRef.current) return;
+      setActionError({
+        code: 'INTERNAL_ERROR',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Unexpected error updating target Jira project key.',
+      });
+    } finally {
+      if (mountedRef.current) {
+        setUpdatingProjectKey(false);
       }
     }
   };
@@ -692,6 +803,23 @@ export function DecisionRoom({
   }
 
   const counts = summarizeRemediationProposal(proposal);
+  const proposalTargetProjectKey = (
+    proposal?.targetProjectKey ??
+    proposal?.tasks[0]?.targetProjectKey ??
+    ''
+  )
+    .trim()
+    .toUpperCase();
+  const hasAnyCreatedTask = Boolean(
+    proposal &&
+      (proposal.status === 'CREATED' ||
+        proposal.status === 'PARTIALLY_CREATED' ||
+        proposal.tasks.some(
+          (t) => t.approvalState === 'CREATED' || Boolean(t.jiraIssueKey)
+        ))
+  );
+  const canEditProposalProject =
+    proposal !== null && !hasAnyCreatedTask && proposal.status !== 'REJECTED';
   const canApproveOrReject =
     proposal !== null &&
     (proposal.status === 'PENDING_APPROVAL' || proposal.status === 'APPROVED');
@@ -730,7 +858,7 @@ export function DecisionRoom({
               Rovo Investigation — PARTSCOPE Change Analyst
             </h3>
             <p className="ps-section-header__desc">
-              Agent <span className="ps-mono">partscope-change-analyst</span> uses read-only actions only. Live execution was verified in the development Jira demonstration; external workspaces depend on site Rovo entitlement and runtime verification.
+              Agent <span className="ps-mono">partscope-change-analyst</span> uses read-only actions only. Manifest configuration is static; live site availability is checked by the Jira runtime (<span className="ps-mono">rovo.isEnabled()</span>).
             </p>
           </div>
           <div className="ps-row-actions">
@@ -785,8 +913,11 @@ export function DecisionRoom({
         )}
         {rovoPreview && (
           <div className="ps-alert-banner" role="region" aria-label="Read-only Rovo context preview" style={{ marginTop: '12px', flexDirection: 'column', alignItems: 'flex-start' }}>
-            <strong>Read-only Context Summary (workspace verifiedInSite: {String(rovoPreview.verifiedInSite)})</strong>
+            <strong>Read-only Context Preview — Configured in Manifest (Rovo availability is checked by the Jira runtime)</strong>
             <span>{rovoPreview.summary}</span>
+            <span className="ps-field__hint">
+              Previewing context reads persisted backend assessment records only; it does not verify tenant Rovo entitlement or prove successful agent invocation.
+            </span>
             <span className="ps-field__hint">
               Variants: {rovoPreview.affectedVehicleVariants.length} · Components: {rovoPreview.affectedComponents.length} · Specs/Validation: {rovoPreview.relevantProceduresAndSpecs.length} · Quality Investigations: {rovoPreview.qualityInvestigations.length} · Evidence gaps: {rovoPreview.evidenceGaps.length}
             </span>
@@ -836,7 +967,7 @@ export function DecisionRoom({
 
         {!proposal && (
           <div className="ps-form">
-            <div className="ps-field" style={{ maxWidth: '320px' }}>
+            <div className="ps-field" style={{ maxWidth: '360px' }}>
               <label className="ps-field__label" htmlFor="dr-project-key">
                 Target Jira project key *
               </label>
@@ -846,14 +977,21 @@ export function DecisionRoom({
                 className="ps-input ps-mono"
                 value={targetProjectKey}
                 onChange={(e) => {
+                  projectKeyEditedRef.current = true;
                   setTargetProjectKey(e.target.value.toUpperCase());
                   setProjectKeyError(null);
                 }}
                 aria-invalid={Boolean(projectKeyError)}
-                placeholder="e.g. PART"
+                aria-describedby={
+                  projectKeyError ? 'dr-project-key-error dr-project-key-hint' : 'dr-project-key-hint'
+                }
+                placeholder="e.g. ENG, KAN"
               />
+              <span id="dr-project-key-hint" className="ps-field__hint">
+                Enter an existing Jira project key on your site where you hold Create Issues permission.
+              </span>
               {projectKeyError && (
-                <p className="ps-field__error" role="alert">
+                <p id="dr-project-key-error" className="ps-field__error" role="alert">
                   {projectKeyError}
                 </p>
               )}
@@ -865,7 +1003,7 @@ export function DecisionRoom({
                 disabled={proposing}
                 onClick={() => void handleProposeRemediation()}
               >
-                {proposing ? 'Generating Proposal…' : 'Propose Remediation Tasks'}
+                {proposing ? 'Verifying project & proposing…' : 'Propose Remediation Tasks'}
               </button>
             </div>
           </div>
@@ -884,6 +1022,19 @@ export function DecisionRoom({
                 </span>
               </div>
               <div className="ps-kpi-card">
+                <span className="ps-kpi-card__label">Target Jira Project</span>
+                <span className="ps-mono" style={{ fontSize: '16px', fontWeight: 700 }}>
+                  {proposalTargetProjectKey || 'Not set'}
+                </span>
+                <span className="ps-kpi-card__sub">
+                  {hasAnyCreatedTask
+                    ? 'Locked after Jira issue creation'
+                    : proposal.status === 'REJECTED'
+                      ? 'Locked (proposal rejected)'
+                      : 'Editable before Jira creation'}
+                </span>
+              </div>
+              <div className="ps-kpi-card">
                 <span className="ps-kpi-card__label">Total Tasks</span>
                 <span className="ps-kpi-card__value">{counts.totalTasks}</span>
                 <span className="ps-kpi-card__sub">
@@ -898,6 +1049,48 @@ export function DecisionRoom({
                 </span>
               </div>
             </div>
+
+            {canEditProposalProject && (
+              <div className="ps-row-actions" style={{ marginBottom: '12px', alignItems: 'flex-end' }}>
+                <div className="ps-field" style={{ maxWidth: '280px', marginBottom: 0 }}>
+                  <label className="ps-field__label" htmlFor="dr-edit-project-key">
+                    Change target Jira project key
+                  </label>
+                  <input
+                    id="dr-edit-project-key"
+                    type="text"
+                    className="ps-input ps-mono"
+                    value={targetProjectKey}
+                    disabled={updatingProjectKey || creatingJira || submittingDecision}
+                    onChange={(e) => {
+                      projectKeyEditedRef.current = true;
+                      setTargetProjectKey(e.target.value.toUpperCase());
+                      setProjectKeyError(null);
+                    }}
+                    aria-invalid={Boolean(projectKeyError)}
+                    placeholder="e.g. ENG, KAN"
+                  />
+                  {projectKeyError && (
+                    <p className="ps-field__error" role="alert">
+                      {projectKeyError}
+                    </p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  className="ps-btn"
+                  disabled={
+                    updatingProjectKey ||
+                    creatingJira ||
+                    submittingDecision ||
+                    targetProjectKey.trim().toUpperCase() === proposalTargetProjectKey
+                  }
+                  onClick={() => void handleUpdateProposalProject()}
+                >
+                  {updatingProjectKey ? 'Updating Project…' : 'Update Project Key'}
+                </button>
+              </div>
+            )}
 
             {canApproveOrReject && (
               <div className="ps-row-actions" style={{ marginBottom: '12px' }}>
@@ -1079,7 +1272,7 @@ export function DecisionRoom({
           dialogAction?.kind === 'REJECT'
             ? `Rejecting proposal ${proposal?.id ?? ''} marks uncreated tasks REJECTED and prevents Jira issue creation.`
             : dialogAction?.kind === 'CREATE_JIRA'
-              ? `This will invoke PARTSCOPE backend Jira creation for ${dialogAction.taskIds.length} approved task(s) in project ${proposal?.tasks[0]?.targetProjectKey ?? targetProjectKey}.`
+              ? `This will invoke PARTSCOPE backend Jira creation for ${dialogAction.taskIds.length} approved task(s) in project ${proposalTargetProjectKey || targetProjectKey}.`
               : dialogAction?.kind === 'APPROVE_SELECTED'
                 ? `Approve ${dialogAction.taskIds.length} selected task(s) for ${change.changeReference}. Approving tasks does not create Jira issues yet.`
                 : `Approve all tasks in proposal ${proposal?.id ?? ''} for ${change.changeReference}. Approving tasks does not create Jira issues yet.`

@@ -784,4 +784,179 @@ describe('RemediationService', () => {
     expect(resB.createdIssueKeys.length).toBe(1);
     expect(createdCount).toBe(2);
   });
+
+  it('verifies project existence before proposal creation and allows target project updates only before Jira issue creation', async () => {
+    const storage = new InMemoryStorageAdapter();
+    const accessibleProjects = new Set(['ENG', 'PSQA']);
+    const verifyingJira: JiraClient = {
+      verifyProject: async (projectKey) => {
+        const key = projectKey.trim().toUpperCase();
+        if (key === 'DENIED') {
+          throw new PartscopeError(
+            'PERMISSION_DENIED',
+            'Missing Browse/Create permission on project DENIED.'
+          );
+        }
+        if (!accessibleProjects.has(key)) {
+          throw new PartscopeError(
+            'NOT_FOUND',
+            `Jira project "${key}" does not exist or is inaccessible.`
+          );
+        }
+        return { id: '100', key, name: `Project ${key}` };
+      },
+      findIssuesByLabel: async () => [],
+      createIssue: async (input) => ({
+        id: '301',
+        key: `${input.projectKey}-301`,
+        url: `https://example.atlassian.net/browse/${input.projectKey}-301`,
+      }),
+    };
+
+    const { container, change } = await setupAnalyzedChange(verifyingJira);
+
+    // Non-existent and inaccessible projects block proposal creation
+    await expect(
+      container.remediationService.proposeRemediation({
+        changeId: change.id,
+        targetProjectKey: 'NOPE',
+      })
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+
+    await expect(
+      container.remediationService.proposeRemediation({
+        changeId: change.id,
+        targetProjectKey: 'DENIED',
+      })
+    ).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+
+    // Valid project permits proposal creation and records targetProjectKey
+    const proposed = await container.remediationService.proposeRemediation({
+      changeId: change.id,
+      targetProjectKey: 'ENG',
+    });
+    expect(proposed.targetProjectKey).toBe('ENG');
+    expect(proposed.tasks.every((t) => t.targetProjectKey === 'ENG')).toBe(true);
+
+    // Updating project key while PENDING_APPROVAL validates target & updates tasks atomically
+    await expect(
+      container.remediationService.updateProposalProjectKey(
+        {
+          changeId: change.id,
+          proposalId: proposed.id,
+          targetProjectKey: 'MISSING',
+        },
+        'reviewer-1'
+      )
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+
+    const movedToPsqa = await container.remediationService.updateProposalProjectKey(
+      {
+        changeId: change.id,
+        proposalId: proposed.id,
+        targetProjectKey: 'psqa',
+      },
+      'reviewer-1'
+    );
+    expect(movedToPsqa.targetProjectKey).toBe('PSQA');
+    expect(movedToPsqa.status).toBe('PENDING_APPROVAL');
+    expect(movedToPsqa.tasks.every((t) => t.targetProjectKey === 'PSQA')).toBe(true);
+
+    // Approve first, then test correction resets approval prior to Jira creation
+    await container.remediationService.recordDecision(
+      {
+        changeId: change.id,
+        proposalId: proposed.id,
+        decision: 'APPROVE',
+      },
+      'reviewer-1'
+    );
+
+    const movedBackAndReset =
+      await container.remediationService.updateProposalProjectKey(
+        {
+          changeId: change.id,
+          proposalId: proposed.id,
+          targetProjectKey: 'ENG',
+        },
+        'reviewer-1'
+      );
+    expect(movedBackAndReset.status).toBe('PENDING_APPROVAL');
+    expect(movedBackAndReset.approvedBy).toBeNull();
+    expect(movedBackAndReset.tasks.every((t) => t.approvalState === 'PROPOSED')).toBe(
+      true
+    );
+
+    // Re-approve for PSQA and create issue -> destination becomes immutable
+    await container.remediationService.updateProposalProjectKey(
+      {
+        changeId: change.id,
+        proposalId: proposed.id,
+        targetProjectKey: 'PSQA',
+      },
+      'reviewer-1'
+    );
+    await container.remediationService.recordDecision(
+      {
+        changeId: change.id,
+        proposalId: proposed.id,
+        decision: 'APPROVE',
+        approvedTaskIds: [proposed.tasks[0].id],
+      },
+      'reviewer-1'
+    );
+    const created = await container.remediationService.createRemediation(
+      { changeId: change.id, proposalId: proposed.id },
+      'reviewer-1'
+    );
+    expect(created.createdIssueKeys).toEqual(['PSQA-301']);
+
+    await expect(
+      container.remediationService.updateProposalProjectKey(
+        {
+          changeId: change.id,
+          proposalId: proposed.id,
+          targetProjectKey: 'ENG',
+        },
+        'reviewer-1'
+      )
+    ).rejects.toMatchObject({ code: 'CONFLICT' });
+
+    // Missing auth / alternate reviewer permission check on pre-creation proposal
+    const { container: authContainer, change: authChange } =
+      await setupAnalyzedChange(verifyingJira);
+    const authProp = await authContainer.remediationService.proposeRemediation({
+      changeId: authChange.id,
+      targetProjectKey: 'ENG',
+    });
+    await expect(
+      authContainer.remediationService.updateProposalProjectKey(
+        {
+          changeId: authChange.id,
+          proposalId: authProp.id,
+          targetProjectKey: 'PSQA',
+        },
+        ''
+      )
+    ).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+    await authContainer.remediationService.recordDecision(
+      {
+        changeId: authChange.id,
+        proposalId: authProp.id,
+        decision: 'APPROVE',
+      },
+      'reviewer-1'
+    );
+    await expect(
+      authContainer.remediationService.updateProposalProjectKey(
+        {
+          changeId: authChange.id,
+          proposalId: authProp.id,
+          targetProjectKey: 'PSQA',
+        },
+        'reviewer-2'
+      )
+    ).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+    expect(storage).toBeTruthy();
+  });
 });

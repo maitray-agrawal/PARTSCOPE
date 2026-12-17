@@ -85,6 +85,7 @@ export const RESOLVER_OPERATIONS = {
   GET_ASSESSMENT: 'getAssessment',
   GET_EVIDENCE: 'getEvidence',
   PROPOSE_REMEDIATION: 'proposeRemediation',
+  UPDATE_PROPOSAL_PROJECT: 'updateProposalProject',
   RECORD_REMEDIATION_DECISION: 'recordRemediationDecision',
   CREATE_REMEDIATION: 'createRemediation',
   INVESTIGATE_WITH_ROVO: 'investigateWithRovo',
