@@ -1,0 +1,24 @@
+{
+  "datasetId":"synthetic-diamond", "version":"1.0.0",
+  "nodes":[
+    {"id":"R","code":"R","name":"Root","type":"COMPONENT"},
+    {"id":"A","code":"A","name":"Branch A","type":"COMPONENT"},
+    {"id":"B","code":"B","name":"Branch B","type":"COMPONENT"},
+    {"id":"C","code":"C","name":"Shared intermediate","type":"COMPONENT"},
+    {"id":"D","code":"D","name":"Downstream variant","type":"VEHICLE_VARIANT"},
+    {"id":"X","code":"X","name":"Unrelated","type":"COMPONENT"}
+  ],
+  "dependencies":[
+    {"id":"01","sourceId":"R","targetId":"A","relationType":"USED_IN","classification":"CONFIRMED","evidenceIds":["E1"]},
+    {"id":"02","sourceId":"R","targetId":"B","relationType":"USED_IN","classification":"POTENTIAL","evidenceIds":["E2"]},
+    {"id":"03","sourceId":"A","targetId":"C","relationType":"USED_IN","classification":"CONFIRMED","evidenceIds":["E1"]},
+    {"id":"04","sourceId":"B","targetId":"C","relationType":"USED_IN","classification":"CONFIRMED","evidenceIds":["E2"]},
+    {"id":"05","sourceId":"C","targetId":"D","relationType":"USED_IN","classification":"CONFIRMED","evidenceIds":["E1"]},
+    {"id":"06","sourceId":"C","targetId":"R","relationType":"DEPENDS_ON","classification":"UNKNOWN","evidenceIds":[]},
+    {"id":"07","sourceId":"A","targetId":"A","relationType":"DEPENDS_ON","classification":"UNKNOWN","evidenceIds":[]}
+  ],
+  "evidence":[
+    {"id":"E1","title":"Synthetic current","sourceReference":"SYN-1","sourceType":"BOM_RECORD","revision":"1","status":"CURRENT","reviewDate":"2026-01-01","summary":"Confirmed path."},
+    {"id":"E2","title":"Synthetic outdated","sourceReference":"SYN-2","sourceType":"BOM_RECORD","revision":"1","status":"OUTDATED","reviewDate":"2025-01-01","summary":"Unconfirmed alternative."}
+  ]
+}

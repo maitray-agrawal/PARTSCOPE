@@ -19,6 +19,38 @@ export interface ImpactTraversalResult {
   cyclesDetected: string[];
 }
 
+export interface ImpactTraversalMetrics {
+  nodeCount: number;
+  edgeCount: number;
+  traversalStates: number;
+  findingCount: number;
+  totalAlternatePathCount: number;
+  limitReached: boolean;
+}
+
+export class ImpactTraversalLimitError extends Error {
+  public readonly maxStates: number;
+  public readonly observedStates: number;
+  public readonly rootComponentId: string;
+  public readonly partialFindingsCount: number;
+
+  constructor(params: {
+    maxStates: number;
+    observedStates: number;
+    rootComponentId: string;
+    partialFindingsCount: number;
+  }) {
+    super(
+      `Impact traversal exceeded the limit of ${params.maxStates} path states; assessment is incomplete.`
+    );
+    this.name = 'ImpactTraversalLimitError';
+    this.maxStates = params.maxStates;
+    this.observedStates = params.observedStates;
+    this.rootComponentId = params.rootComponentId;
+    this.partialFindingsCount = params.partialFindingsCount;
+  }
+}
+
 interface TraversalState {
   nodeId: string;
   depth: number;
@@ -39,6 +71,10 @@ interface AccumulatedNodeRecord {
   alternatePathCount: number;
   pathEdgeSummaries: string[];
 }
+
+// Exact simple-path enumeration can grow exponentially on dense graphs. Fail
+// explicitly instead of returning a silently incomplete impact assessment.
+export const MAX_TRAVERSAL_STATES = 100_000;
 
 function combinePathClassification(
   current: RelationshipClassification,
@@ -72,7 +108,7 @@ function buildAdjacencyList(
  *
  * Guarantees:
  * - Direct and multi-hop traversal via deterministic BFS.
- * - Cycle detection via active-path tracking and per-(node, classification) expansion bounds.
+ * - Cycle detection via active-path tracking and a bounded number of path states.
  * - Deduplicated findings per target node while preserving alternatePathCount and evidence IDs.
  * - Strict uncertainty semantics: never upgrades POTENTIAL or UNKNOWN unless an explicit CONFIRMED path exists.
  */
@@ -81,6 +117,16 @@ export class ImpactEngine {
     dataset: DependencyDataset,
     rootComponentIdOrCode: string
   ): ImpactTraversalResult {
+    return this.traverseWithMetrics(dataset, rootComponentIdOrCode).result;
+  }
+
+  public traverseWithMetrics(
+    dataset: DependencyDataset,
+    rootComponentIdOrCode: string
+  ): {
+    result: ImpactTraversalResult;
+    metrics: ImpactTraversalMetrics;
+  } {
     const nodeById = new Map<string, ImpactNode>();
     const nodeByCode = new Map<string, ImpactNode>();
 
@@ -104,10 +150,6 @@ export class ImpactEngine {
     const cyclesDetected: string[] = [];
     const findingsMap = new Map<string, AccumulatedNodeRecord>();
 
-    // Track (nodeId -> lowest rank already expanded) to prevent exponential blowup
-    // while still exploring stronger-classification paths if discovered later.
-    const bestExpandedRank = new Map<string, number>();
-
     const queue: TraversalState[] = [
       {
         nodeId: rootNode.id,
@@ -119,10 +161,9 @@ export class ImpactEngine {
       },
     ];
 
-    bestExpandedRank.set(rootNode.id, 0);
-
-    while (queue.length > 0) {
-      const current = queue.shift()!;
+    let queueIndex = 0;
+    while (queueIndex < queue.length) {
+      const current = queue[queueIndex++];
       const outgoing = adjacency.get(current.nodeId) ?? [];
 
       for (const edge of outgoing) {
@@ -194,18 +235,22 @@ export class ImpactEngine {
           }
         }
 
-        const prevExpandedRank = bestExpandedRank.get(targetNode.id);
-        if (prevExpandedRank === undefined || nextRank < prevExpandedRank) {
-          bestExpandedRank.set(targetNode.id, nextRank);
-          queue.push({
-            nodeId: targetNode.id,
-            depth: nextDepth,
-            pathNodeIds: nextPathNodeIds,
-            pathEdgeIds: nextEdgeIds,
-            pathEvidenceIds: nextEvidenceIds,
-            classification: nextClassification,
+        if (queue.length >= MAX_TRAVERSAL_STATES) {
+          throw new ImpactTraversalLimitError({
+            maxStates: MAX_TRAVERSAL_STATES,
+            observedStates: queue.length,
+            rootComponentId: rootNode.id,
+            partialFindingsCount: findingsMap.size,
           });
         }
+        queue.push({
+          nodeId: targetNode.id,
+          depth: nextDepth,
+          pathNodeIds: nextPathNodeIds,
+          pathEdgeIds: nextEdgeIds,
+          pathEvidenceIds: nextEvidenceIds,
+          classification: nextClassification,
+        });
       }
     }
 
@@ -255,11 +300,26 @@ export class ImpactEngine {
       };
     });
 
+    const totalAlternatePathCount = findings.reduce(
+      (sum, f) => sum + f.alternatePathCount,
+      0
+    );
+
     return {
-      rootNode,
-      findings,
-      warnings: [...warnings].sort(),
-      cyclesDetected: [...cyclesDetected].sort(),
+      result: {
+        rootNode,
+        findings,
+        warnings: [...warnings].sort(),
+        cyclesDetected: [...cyclesDetected].sort(),
+      },
+      metrics: {
+        nodeCount: dataset.nodes.length,
+        edgeCount: dataset.dependencies.length,
+        traversalStates: queue.length,
+        findingCount: findings.length,
+        totalAlternatePathCount,
+        limitReached: false,
+      },
     };
   }
 }

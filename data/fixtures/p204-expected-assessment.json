@@ -1,0 +1,18 @@
+{
+  "datasetId": "partscope-p204-external-v1",
+  "version": "1.0.0",
+  "root": "COMP-P-204",
+  "replacement": "COMP-P-204B",
+  "excluded": ["COMP-P-204B", "COMP-P-999"],
+  "evidenceCounts": {"current": 4, "outdated": 1, "missing": 2, "conflicting": 1},
+  "findings": [
+    {"nodeId":"COMP-H-410","classification":"CONFIRMED","relationshipPath":["COMP-P-204","COMP-H-410"],"edgeIds":["DEP-01"],"alternatePathCount":0,"evidenceIds":["EV-BOM-101"],"evidenceStatusSummary":"CURRENT"},
+    {"nodeId":"VAR-HYBRID-SUV","classification":"CONFIRMED","relationshipPath":["COMP-P-204","VAR-HYBRID-SUV"],"edgeIds":["DEP-03"],"alternatePathCount":0,"evidenceIds":["EV-BOM-101"],"evidenceStatusSummary":"CURRENT"},
+    {"nodeId":"SPEC-HV-012","classification":"CONFIRMED","relationshipPath":["COMP-P-204","SPEC-HV-012"],"edgeIds":["DEP-05"],"alternatePathCount":1,"evidenceIds":["EV-BOM-101","EV-CONFLICT-401","EV-SPEC-201"],"evidenceStatusSummary":"CONFLICTING"},
+    {"nodeId":"QI-2026-07","classification":"UNKNOWN","relationshipPath":["COMP-P-204","QI-2026-07"],"edgeIds":["DEP-07"],"alternatePathCount":0,"evidenceIds":["EV-UNRESOLVED-701"],"evidenceStatusSummary":"MISSING"},
+    {"nodeId":"VAR-EV-SEDAN","classification":"CONFIRMED","relationshipPath":["COMP-P-204","COMP-H-410","VAR-EV-SEDAN"],"edgeIds":["DEP-01","DEP-02"],"alternatePathCount":0,"evidenceIds":["EV-BOM-101","EV-BOM-102"],"evidenceStatusSummary":"CURRENT"},
+    {"nodeId":"VAR-FLEET-VAN","classification":"POTENTIAL","relationshipPath":["COMP-P-204","COMP-H-410","VAR-FLEET-VAN"],"edgeIds":["DEP-01","DEP-04"],"alternatePathCount":0,"evidenceIds":["EV-BOM-101","EV-OLD-301"],"evidenceStatusSummary":"OUTDATED"},
+    {"nodeId":"VAL-THERM-09","classification":"CONFIRMED","relationshipPath":["COMP-P-204","SPEC-HV-012","VAL-THERM-09"],"edgeIds":["DEP-05","DEP-06"],"alternatePathCount":1,"evidenceIds":["EV-BOM-101","EV-CONFLICT-401","EV-MISSING-501","EV-SPEC-201"],"evidenceStatusSummary":"CONFLICTING"},
+    {"nodeId":"VAL-LATCH-10","classification":"CONFIRMED","relationshipPath":["COMP-P-204","SPEC-HV-012","VAL-LATCH-10"],"edgeIds":["DEP-05","DEP-09"],"alternatePathCount":1,"evidenceIds":["EV-BOM-101","EV-CONFLICT-401","EV-LATCH-601","EV-SPEC-201"],"evidenceStatusSummary":"CONFLICTING"}
+  ]
+}
