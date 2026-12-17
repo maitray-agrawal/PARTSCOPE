@@ -120,6 +120,22 @@ describe('JiraIntegrationService', () => {
       issueType: 'Task',
     });
     expect(createdBadUrl).toEqual({ id: '10043', key: 'ENG-43', url: null });
+
+    // api.atlassian.com Forge gateway self URL must return null instead of broken api.atlassian.com/browse link
+    const gatewaySelfService = new JiraIntegrationService(async () =>
+      jsonResponse(201, {
+        id: '10044',
+        key: 'PSQA-1',
+        self: 'https://api.atlassian.com/ex/jira/cloud-1/rest/api/3/issue/10044',
+      })
+    );
+    const createdGateway = await gatewaySelfService.createIssue({
+      projectKey: 'PSQA',
+      summary: 'Test gateway self URL',
+      description: 'Details',
+      issueType: 'Task',
+    });
+    expect(createdGateway).toEqual({ id: '10044', key: 'PSQA-1', url: null });
   });
 
   it('distinguishes 401/403 PERMISSION_DENIED from 400, 429, 500, network, and malformed body failures', async () => {

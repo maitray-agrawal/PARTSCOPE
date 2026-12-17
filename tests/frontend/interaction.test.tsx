@@ -403,6 +403,9 @@ describe('[ui-interaction] PARTSCOPE React Screens, Accessibility & Backend Cont
       expect(createSpy).toHaveBeenCalledTimes(1);
       expect(screen.getAllByText(/PART-101/).length).toBeGreaterThanOrEqual(1);
     });
+    expect(
+      screen.queryByText(/Persisted remediation task retrieved from backend summary/i)
+    ).not.toBeInTheDocument();
 
     const firstIdempotencyKey = createSpy.mock.calls[0][0].idempotencyKey;
     expect(typeof firstIdempotencyKey).toBe('string');

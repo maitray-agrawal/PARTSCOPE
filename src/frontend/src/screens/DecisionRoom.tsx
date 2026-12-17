@@ -180,6 +180,7 @@ export function DecisionRoom({
   const mountedRef = useRef<boolean>(true);
   const reqSeqRef = useRef<number>(0);
   const idempotencyKeysRef = useRef<Record<string, string>>({});
+  const proposalRef = useRef<RemediationProposal | null>(initialProposal);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -189,6 +190,7 @@ export function DecisionRoom({
   }, []);
 
   const syncProposalSelection = useCallback((nextProposal: RemediationProposal) => {
+    proposalRef.current = nextProposal;
     setProposal(nextProposal);
     const selectable = nextProposal.tasks
       .filter(
@@ -233,7 +235,11 @@ export function DecisionRoom({
   useEffect(() => {
     setTargetProjectKey(change?.projectKey?.trim().toUpperCase() || 'PART');
     setProjectKeyError(null);
-  }, [change?.id, change?.projectKey]);
+    if (!change || proposalRef.current?.changeId !== change.id) {
+      proposalRef.current = initialProposal;
+      setProposal(initialProposal);
+    }
+  }, [change, initialProposal]);
 
   // Load assessment & hydrate existing persisted proposal summary when needed
   useEffect(() => {
@@ -253,7 +259,8 @@ export function DecisionRoom({
       if (
         propAssessment &&
         !initialProposal &&
-        propAssessment.approvalStatus !== 'PENDING'
+        propAssessment.approvalStatus !== 'PENDING' &&
+        proposalRef.current?.changeId !== changeId
       ) {
         void service
           .investigateWithRovo({ changeId })
@@ -300,7 +307,11 @@ export function DecisionRoom({
         setAssessment(loadedAsm);
         onAssessmentLoaded?.(changeId, loadedAsm);
 
-        if (!initialProposal && loadedAsm.approvalStatus !== 'PENDING') {
+        if (
+          !initialProposal &&
+          loadedAsm.approvalStatus !== 'PENDING' &&
+          proposalRef.current?.changeId !== changeId
+        ) {
           const rovoRes = await service.investigateWithRovo({ changeId });
           if (!mountedRef.current || reqSeqRef.current !== requestSeq) return;
           if (rovoRes.ok && rovoRes.data?.remediationSummary) {
