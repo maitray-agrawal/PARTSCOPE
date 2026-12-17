@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ApiError } from '../../../shared/api';
 import type {
   Assessment,
@@ -57,7 +57,10 @@ export function EvidenceMatrix({
     initialAssessment ?? null
   );
   const [loading, setLoading] = useState<boolean>(
-    initialLoading ?? (Boolean(change) && initialAssessment === undefined)
+    initialLoading ??
+      (Boolean(change) &&
+        initialAssessment === undefined &&
+        initialError === null)
   );
   const [error, setError] = useState<ApiError | null>(initialError);
   const [filter, setFilter] = useState<EvidenceMatrixFilter>({
@@ -73,6 +76,17 @@ export function EvidenceMatrix({
   const [inspectedDetail, setInspectedDetail] = useState<Evidence | null>(null);
   const [detailLoading, setDetailLoading] = useState<boolean>(false);
   const [detailError, setDetailError] = useState<ApiError | null>(null);
+  const mountedRef = useRef<boolean>(true);
+  const matrixReqSeqRef = useRef<number>(0);
+  const detailReqSeqRef = useRef<number>(0);
+  const lastReportedRef = useRef<Assessment | null>(initialAssessment ?? null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const loadMatrixData = useCallback(async () => {
     if (!change) {
@@ -82,42 +96,67 @@ export function EvidenceMatrix({
       return;
     }
 
+    const requestSeq = ++matrixReqSeqRef.current;
+    const targetChangeId = change.id;
     setLoading(true);
     setError(null);
-    const [asmRes, evRes] = await Promise.all([
-      service.getAssessment({ changeId: change.id }),
-      service.getEvidence({ changeId: change.id }),
-    ]);
-    setLoading(false);
 
-    if (!asmRes.ok || !asmRes.data) {
+    try {
+      const [asmRes, evRes] = await Promise.all([
+        service.getAssessment({ changeId: targetChangeId }),
+        service.getEvidence({ changeId: targetChangeId }),
+      ]);
+      if (!mountedRef.current || matrixReqSeqRef.current !== requestSeq) return;
+
+      if (!asmRes.ok || !asmRes.data) {
+        setAssessment(null);
+        setError(
+          asmRes.error ?? {
+            code: 'INTERNAL_ERROR',
+            message: 'Unable to retrieve assessment for Evidence Matrix.',
+          }
+        );
+        return;
+      }
+
+      if (!evRes.ok) {
+        setAssessment(null);
+        setError(
+          evRes.error ?? {
+            code: 'INTERNAL_ERROR',
+            message: 'Unable to retrieve evidence records.',
+          }
+        );
+        return;
+      }
+
+      const merged: Assessment = {
+        ...asmRes.data.assessment,
+        evidence: evRes.data?.evidence ?? asmRes.data.assessment.evidence,
+      };
+      setAssessment(merged);
+      if (
+        lastReportedRef.current?.id !== merged.id ||
+        lastReportedRef.current?.analyzedAt !== merged.analyzedAt
+      ) {
+        lastReportedRef.current = merged;
+        onAssessmentLoaded?.(targetChangeId, merged);
+      }
+    } catch (err: unknown) {
+      if (!mountedRef.current || matrixReqSeqRef.current !== requestSeq) return;
       setAssessment(null);
-      setError(
-        asmRes.error ?? {
-          code: 'INTERNAL_ERROR',
-          message: 'Unable to retrieve assessment for Evidence Matrix.',
-        }
-      );
-      return;
+      setError({
+        code: 'INTERNAL_ERROR',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Unexpected error loading Evidence Matrix.',
+      });
+    } finally {
+      if (mountedRef.current && matrixReqSeqRef.current === requestSeq) {
+        setLoading(false);
+      }
     }
-
-    if (!evRes.ok) {
-      setAssessment(null);
-      setError(
-        evRes.error ?? {
-          code: 'INTERNAL_ERROR',
-          message: 'Unable to retrieve evidence records.',
-        }
-      );
-      return;
-    }
-
-    const merged: Assessment = {
-      ...asmRes.data.assessment,
-      evidence: evRes.data?.evidence ?? asmRes.data.assessment.evidence,
-    };
-    setAssessment(merged);
-    onAssessmentLoaded?.(change.id, merged);
   }, [change, onAssessmentLoaded, service]);
 
   useEffect(() => {
@@ -126,6 +165,10 @@ export function EvidenceMatrix({
       initialError !== null ||
       initialLoading !== undefined
     ) {
+      if (initialAssessment !== undefined && initialAssessment !== null) {
+        setAssessment(initialAssessment);
+        lastReportedRef.current = initialAssessment;
+      }
       return;
     }
     void loadMatrixData();
@@ -156,24 +199,41 @@ export function EvidenceMatrix({
       return;
     }
 
+    const requestSeq = ++detailReqSeqRef.current;
     setDetailLoading(true);
-    const res = await service.getEvidence({
-      changeId: change.id,
-      evidenceIds: [row.evidenceId],
-    });
-    setDetailLoading(false);
 
-    if (!res.ok || !res.data) {
-      setDetailError(
-        res.error ?? {
-          code: 'INTERNAL_ERROR',
-          message: 'Unable to retrieve evidence detail.',
-        }
-      );
-      return;
+    try {
+      const res = await service.getEvidence({
+        changeId: change.id,
+        evidenceIds: [row.evidenceId],
+      });
+      if (!mountedRef.current || detailReqSeqRef.current !== requestSeq) return;
+
+      if (!res.ok || !res.data) {
+        setDetailError(
+          res.error ?? {
+            code: 'INTERNAL_ERROR',
+            message: 'Unable to retrieve evidence detail.',
+          }
+        );
+        return;
+      }
+
+      setInspectedDetail(res.data.evidence[0] ?? null);
+    } catch (err: unknown) {
+      if (!mountedRef.current || detailReqSeqRef.current !== requestSeq) return;
+      setDetailError({
+        code: 'INTERNAL_ERROR',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Unexpected error retrieving evidence detail.',
+      });
+    } finally {
+      if (mountedRef.current && detailReqSeqRef.current === requestSeq) {
+        setDetailLoading(false);
+      }
     }
-
-    setInspectedDetail(res.data.evidence[0] ?? null);
   };
 
   if (!change) {

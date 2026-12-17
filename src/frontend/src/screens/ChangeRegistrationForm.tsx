@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { ApiError } from '../../../shared/api';
 import type { Assessment, EngineeringChange } from '../../../shared/types';
 import { StateBlock } from '../components/StateBlock';
@@ -132,6 +132,16 @@ export function ChangeRegistrationForm({
     useState<EngineeringChange | null>(null);
   const [analyzing, setAnalyzing] = useState<boolean>(false);
   const [analysisResult, setAnalysisResult] = useState<Assessment | null>(null);
+  const mountedRef = useRef<boolean>(true);
+  const inFlightSubmitRef = useRef<boolean>(false);
+  const inFlightAnalyzeRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const updateField = (field: keyof ChangeRegistrationValues, next: string) => {
     const nextValues = { ...values, [field]: next };
@@ -150,47 +160,82 @@ export function ChangeRegistrationForm({
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (inFlightSubmitRef.current || submitting) return;
+    inFlightSubmitRef.current = true;
     setApiError(null);
     setSubmitting(true);
-    const result = await submitChangeRegistration(service, values);
-    setSubmitting(false);
 
-    if (result.kind === 'invalid') {
-      setFieldErrors(result.errors);
-      return;
+    try {
+      const result = await submitChangeRegistration(service, values);
+      if (!mountedRef.current) return;
+
+      if (result.kind === 'invalid') {
+        setFieldErrors(result.errors);
+        return;
+      }
+
+      setFieldErrors({});
+      if (result.kind === 'error') {
+        setApiError(result.error);
+        return;
+      }
+
+      setRegisteredChange(result.change);
+      setAnalysisResult(null);
+      onRegistered?.(result.change);
+    } catch (err: unknown) {
+      if (!mountedRef.current) return;
+      setApiError({
+        code: 'INTERNAL_ERROR',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Unexpected error submitting change registration.',
+      });
+    } finally {
+      inFlightSubmitRef.current = false;
+      if (mountedRef.current) {
+        setSubmitting(false);
+      }
     }
-
-    setFieldErrors({});
-    if (result.kind === 'error') {
-      setApiError(result.error);
-      return;
-    }
-
-    setRegisteredChange(result.change);
-    setAnalysisResult(null);
-    onRegistered?.(result.change);
   };
 
   const handleRunImpactAnalysis = async () => {
-    if (!registeredChange) return;
+    if (!registeredChange || inFlightAnalyzeRef.current || analyzing) return;
+    inFlightAnalyzeRef.current = true;
     setAnalyzing(true);
     setApiError(null);
-    const res = await service.analyzeChange({ changeId: registeredChange.id });
-    setAnalyzing(false);
 
-    if (!res.ok || !res.data) {
-      setApiError(
-        res.error ?? {
-          code: 'INTERNAL_ERROR',
-          message: 'Impact analysis failed.',
-        }
-      );
-      return;
+    try {
+      const res = await service.analyzeChange({ changeId: registeredChange.id });
+      if (!mountedRef.current) return;
+
+      if (!res.ok || !res.data) {
+        setApiError(
+          res.error ?? {
+            code: 'INTERNAL_ERROR',
+            message: 'Impact analysis failed.',
+          }
+        );
+        return;
+      }
+
+      setRegisteredChange(res.data.change);
+      setAnalysisResult(res.data.assessment);
+      onAnalyzed?.(res.data.change, res.data.assessment);
+    } catch (err: unknown) {
+      if (!mountedRef.current) return;
+      setApiError({
+        code: 'INTERNAL_ERROR',
+        message:
+          err instanceof Error ? err.message : 'Unexpected error running analysis.',
+      });
+    } finally {
+      inFlightAnalyzeRef.current = false;
+      if (mountedRef.current) {
+        setAnalyzing(false);
+      }
     }
-
-    setRegisteredChange(res.data.change);
-    setAnalysisResult(res.data.assessment);
-    onAnalyzed?.(res.data.change, res.data.assessment);
   };
 
   const applySample = (

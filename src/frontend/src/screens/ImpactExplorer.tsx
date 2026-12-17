@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ApiError } from '../../../shared/api';
 import type {
   Assessment,
@@ -93,7 +93,10 @@ export function ImpactExplorer({
     initialAssessment ?? null
   );
   const [loading, setLoading] = useState<boolean>(
-    initialLoading ?? (Boolean(change) && initialAssessment === undefined)
+    initialLoading ??
+      (Boolean(change) &&
+        initialAssessment === undefined &&
+        initialError === null)
   );
   const [error, setError] = useState<ApiError | null>(initialError);
   const [viewMode, setViewMode] = useState<'graph' | 'list'>(initialViewMode);
@@ -101,6 +104,16 @@ export function ImpactExplorer({
     initialAssessment?.findings[0]?.id ?? null
   );
   const [analyzing, setAnalyzing] = useState<boolean>(false);
+  const mountedRef = useRef<boolean>(true);
+  const requestSeqRef = useRef<number>(0);
+  const lastReportedRef = useRef<Assessment | null>(initialAssessment ?? null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const loadAssessment = useCallback(async () => {
     if (!change) {
@@ -109,55 +122,107 @@ export function ImpactExplorer({
       setLoading(false);
       return;
     }
+
+    const requestSeq = ++requestSeqRef.current;
+    const targetChangeId = change.id;
     setLoading(true);
     setError(null);
-    const res = await service.getAssessment({ changeId: change.id });
-    setLoading(false);
 
-    if (!res.ok || !res.data) {
-      setAssessment(null);
-      setError(
-        res.error ?? {
-          code: 'INTERNAL_ERROR',
-          message: 'Unable to retrieve impact assessment.',
-        }
+    try {
+      const res = await service.getAssessment({ changeId: targetChangeId });
+      if (!mountedRef.current || requestSeqRef.current !== requestSeq) return;
+
+      if (!res.ok || !res.data) {
+        setAssessment(null);
+        setError(
+          res.error ?? {
+            code: 'INTERNAL_ERROR',
+            message: 'Unable to retrieve impact assessment.',
+          }
+        );
+        return;
+      }
+
+      const nextAssessment = res.data.assessment;
+      setAssessment(nextAssessment);
+      setSelectedFindingId((prev) =>
+        prev && nextAssessment.findings.some((f) => f.id === prev)
+          ? prev
+          : (nextAssessment.findings[0]?.id ?? null)
       );
-      return;
+      if (lastReportedRef.current !== nextAssessment) {
+        lastReportedRef.current = nextAssessment;
+        onAssessmentLoaded?.(targetChangeId, nextAssessment);
+      }
+    } catch (err: unknown) {
+      if (!mountedRef.current || requestSeqRef.current !== requestSeq) return;
+      setAssessment(null);
+      setError({
+        code: 'INTERNAL_ERROR',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Unexpected error retrieving impact assessment.',
+      });
+    } finally {
+      if (mountedRef.current && requestSeqRef.current === requestSeq) {
+        setLoading(false);
+      }
     }
-    setAssessment(res.data.assessment);
-    setSelectedFindingId((prev) =>
-      prev && res.data?.assessment.findings.some((f) => f.id === prev)
-        ? prev
-        : (res.data.assessment.findings[0]?.id ?? null)
-    );
-    onAssessmentLoaded?.(change.id, res.data.assessment);
   }, [change, onAssessmentLoaded, service]);
 
   useEffect(() => {
-    if (initialAssessment !== undefined || initialError !== null || initialLoading !== undefined) {
+    if (
+      initialAssessment !== undefined ||
+      initialError !== null ||
+      initialLoading !== undefined
+    ) {
+      if (initialAssessment !== undefined && initialAssessment !== null) {
+        setAssessment(initialAssessment);
+        lastReportedRef.current = initialAssessment;
+      }
       return;
     }
     void loadAssessment();
   }, [initialAssessment, initialError, initialLoading, loadAssessment]);
 
   const handleRunAnalysis = async () => {
-    if (!change) return;
+    if (!change || analyzing) return;
+    const requestSeq = ++requestSeqRef.current;
+    const targetChangeId = change.id;
     setAnalyzing(true);
     setError(null);
-    const res = await service.analyzeChange({ changeId: change.id });
-    setAnalyzing(false);
-    if (!res.ok || !res.data) {
-      setError(
-        res.error ?? {
-          code: 'INTERNAL_ERROR',
-          message: 'Impact analysis failed.',
-        }
-      );
-      return;
+
+    try {
+      const res = await service.analyzeChange({ changeId: targetChangeId });
+      if (!mountedRef.current || requestSeqRef.current !== requestSeq) return;
+
+      if (!res.ok || !res.data) {
+        setError(
+          res.error ?? {
+            code: 'INTERNAL_ERROR',
+            message: 'Impact analysis failed.',
+          }
+        );
+        return;
+      }
+      const nextAssessment = res.data.assessment;
+      setAssessment(nextAssessment);
+      setSelectedFindingId(nextAssessment.findings[0]?.id ?? null);
+      lastReportedRef.current = nextAssessment;
+      onAssessmentLoaded?.(targetChangeId, nextAssessment);
+    } catch (err: unknown) {
+      if (!mountedRef.current || requestSeqRef.current !== requestSeq) return;
+      setError({
+        code: 'INTERNAL_ERROR',
+        message:
+          err instanceof Error ? err.message : 'Unexpected error running analysis.',
+      });
+    } finally {
+      if (mountedRef.current && requestSeqRef.current === requestSeq) {
+        setAnalyzing(false);
+      }
     }
-    setAssessment(res.data.assessment);
-    setSelectedFindingId(res.data.assessment.findings[0]?.id ?? null);
-    onAssessmentLoaded?.(change.id, res.data.assessment);
   };
 
   if (!change) {
@@ -450,7 +515,7 @@ export function ImpactExplorer({
                         markerEnd="url(#ps-arrow)"
                       >
                         <title>
-                          {edge.sourceId} to {edge.targetId} ({edge.classification})
+                          {`${edge.sourceId} to ${edge.targetId} (${edge.classification})`}
                         </title>
                       </path>
                     );

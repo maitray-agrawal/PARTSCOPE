@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ApiError, AppHealthResponse } from '../../shared/api';
 import type { Assessment, EngineeringChange } from '../../shared/types';
-import { StateBlock } from './components/StateBlock';
 import { ChangeRegistrationForm } from './screens/ChangeRegistrationForm';
+import { DecisionRoom } from './screens/DecisionRoom';
 import { EngineeringCockpit } from './screens/EngineeringCockpit';
 import { EvidenceMatrix } from './screens/EvidenceMatrix';
 import { ImpactExplorer } from './screens/ImpactExplorer';
@@ -22,6 +22,8 @@ export type ScreenId =
   | 'evidence'
   | 'decision';
 
+const ASSESSMENT_LOAD_CONCURRENCY = 3;
+
 const NAV_ITEMS: Array<{ id: ScreenId; label: string }> = [
   { id: 'cockpit', label: 'Engineering Cockpit' },
   { id: 'register', label: 'Register Change' },
@@ -35,6 +37,36 @@ function readHashScreen(fallback: ScreenId): ScreenId {
   const raw = window.location.hash.replace(/^#/, '');
   const match = NAV_ITEMS.find((item) => item.id === raw);
   return match ? match.id : fallback;
+}
+
+async function fetchAssessmentsBounded(
+  service: PartscopeService,
+  changes: EngineeringChange[],
+  concurrency: number,
+  isStale: () => boolean
+): Promise<Record<string, Assessment | undefined>> {
+  const results: Record<string, Assessment | undefined> = {};
+  let cursor = 0;
+
+  async function worker() {
+    while (cursor < changes.length && !isStale()) {
+      const change = changes[cursor];
+      cursor += 1;
+      try {
+        const res = await service.getAssessment({ changeId: change.id });
+        if (isStale()) return;
+        results[change.id] =
+          res.ok && res.data ? res.data.assessment : undefined;
+      } catch {
+        if (isStale()) return;
+        results[change.id] = undefined;
+      }
+    }
+  }
+
+  const workerCount = Math.min(concurrency, Math.max(changes.length, 0));
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
+  return results;
 }
 
 export interface AppProps {
@@ -64,6 +96,17 @@ export function App({
   const [analyzingChangeId, setAnalyzingChangeId] = useState<string | null>(null);
   const [evidenceSearchPreset, setEvidenceSearchPreset] = useState<string>('');
 
+  const mountedRef = useRef<boolean>(true);
+  const workspaceReqSeqRef = useRef<number>(0);
+  const analyzeInFlightRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const navigate = useCallback((screen: ScreenId) => {
     setActiveScreen(screen);
     if (screen !== 'evidence') {
@@ -74,89 +117,151 @@ export function App({
     }
   }, []);
 
+  const handleAssessmentLoaded = useCallback(
+    (changeId: string, assessment: Assessment) => {
+      setAssessmentsByChangeId((prev) => {
+        const current = prev[changeId];
+        if (
+          current &&
+          current.id === assessment.id &&
+          current.analyzedAt === assessment.analyzedAt &&
+          current.approvalStatus === assessment.approvalStatus &&
+          current.createdJiraIssueKeys.length ===
+            assessment.createdJiraIssueKeys.length
+        ) {
+          return prev;
+        }
+        return {
+          ...prev,
+          [changeId]: assessment,
+        };
+      });
+    },
+    []
+  );
+
   const handleRunAnalysis = useCallback(
     async (changeId: string) => {
+      if (analyzeInFlightRef.current) return;
+      analyzeInFlightRef.current = true;
       setAnalyzingChangeId(changeId);
       setActionError(null);
-      const res = await service.analyzeChange({ changeId });
-      setAnalyzingChangeId(null);
-      if (!res.ok || !res.data) {
-        setActionError(
-          res.error ?? {
+
+      try {
+        const res = await service.analyzeChange({ changeId });
+        if (!mountedRef.current) return;
+
+        if (!res.ok || !res.data) {
+          setActionError(
+            res.error ?? {
+              code: 'INTERNAL_ERROR',
+              message: 'Impact analysis failed.',
+            }
+          );
+          return;
+        }
+        const updatedChange = res.data.change;
+        const updatedAssessment = res.data.assessment;
+        setChanges((prev) =>
+          prev.map((c) => (c.id === updatedChange.id ? updatedChange : c))
+        );
+        handleAssessmentLoaded(updatedChange.id, updatedAssessment);
+        setSelectedChangeId(updatedChange.id);
+      } catch (err: unknown) {
+        if (!mountedRef.current) return;
+        setActionError({
+          code: 'INTERNAL_ERROR',
+          message:
+            err instanceof Error
+              ? err.message
+              : 'Unexpected error running impact analysis.',
+        });
+      } finally {
+        analyzeInFlightRef.current = false;
+        if (mountedRef.current) {
+          setAnalyzingChangeId(null);
+        }
+      }
+    },
+    [handleAssessmentLoaded, service]
+  );
+
+  const loadWorkspaceData = useCallback(async () => {
+    const reqSeq = ++workspaceReqSeqRef.current;
+    const isStale = () =>
+      !mountedRef.current || workspaceReqSeqRef.current !== reqSeq;
+
+    setLoadingCockpit(true);
+    setCockpitError(null);
+
+    try {
+      const [healthRes, changesRes] = await Promise.all([
+        service.getHealth(),
+        service.listChanges(),
+      ]);
+      if (isStale()) return;
+
+      if (healthRes.ok && healthRes.data) {
+        setHealth(healthRes.data);
+        setHealthError(null);
+      } else if (healthRes.error) {
+        setHealthError(healthRes.error);
+      }
+
+      if (!changesRes.ok || !changesRes.data) {
+        setChanges([]);
+        setCockpitError(
+          changesRes.error ?? {
             code: 'INTERNAL_ERROR',
-            message: 'Impact analysis failed.',
+            message: 'Unable to load engineering changes.',
           }
         );
         return;
       }
-      const updatedChange = res.data.change;
-      const updatedAssessment = res.data.assessment;
-      setChanges((prev) =>
-        prev.map((c) => (c.id === updatedChange.id ? updatedChange : c))
+
+      const loadedChanges = changesRes.data.changes;
+      setChanges(loadedChanges);
+      setSelectedChangeId((prev) =>
+        prev && loadedChanges.some((c) => c.id === prev)
+          ? prev
+          : (loadedChanges[0]?.id ?? null)
       );
-      setAssessmentsByChangeId((prev) => ({
-        ...prev,
-        [updatedChange.id]: updatedAssessment,
-      }));
-      setSelectedChangeId(updatedChange.id);
-    },
-    [service]
-  );
 
-  const loadWorkspaceData = useCallback(async () => {
-    setLoadingCockpit(true);
-    setCockpitError(null);
-
-    const [healthRes, changesRes] = await Promise.all([
-      service.getHealth(),
-      service.listChanges(),
-    ]);
-
-    if (healthRes.ok && healthRes.data) {
-      setHealth(healthRes.data);
-      setHealthError(null);
-    } else if (healthRes.error) {
-      setHealthError(healthRes.error);
-    }
-
-    if (!changesRes.ok || !changesRes.data) {
+      const prioritized = [...loadedChanges].sort((a, b) =>
+        a.id === selectedChangeId ? -1 : b.id === selectedChangeId ? 1 : 0
+      );
+      const nextAssessments = await fetchAssessmentsBounded(
+        service,
+        prioritized,
+        ASSESSMENT_LOAD_CONCURRENCY,
+        isStale
+      );
+      if (isStale()) return;
+      setAssessmentsByChangeId(nextAssessments);
+    } catch (err: unknown) {
+      if (isStale()) return;
       setChanges([]);
-      setCockpitError(
-        changesRes.error ?? {
-          code: 'INTERNAL_ERROR',
-          message: 'Unable to load engineering changes.',
-        }
-      );
-      setLoadingCockpit(false);
-      return;
+      setCockpitError({
+        code: 'INTERNAL_ERROR',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Unexpected error loading PARTSCOPE workspace.',
+      });
+    } finally {
+      if (!isStale()) {
+        setLoadingCockpit(false);
+      }
     }
+  }, [selectedChangeId, service]);
 
-    const loadedChanges = changesRes.data.changes;
-    setChanges(loadedChanges);
-    setSelectedChangeId((prev) =>
-      prev && loadedChanges.some((c) => c.id === prev)
-        ? prev
-        : (loadedChanges[0]?.id ?? null)
-    );
-
-    const assessmentEntries = await Promise.all(
-      loadedChanges.map(async (change) => {
-        const res = await service.getAssessment({ changeId: change.id });
-        return [change.id, res.ok && res.data ? res.data.assessment : undefined] as const;
-      })
-    );
-
-    const nextAssessments: Record<string, Assessment | undefined> = {};
-    for (const [id, assessment] of assessmentEntries) {
-      nextAssessments[id] = assessment;
-    }
-    setAssessmentsByChangeId(nextAssessments);
-    setLoadingCockpit(false);
-  }, [service]);
-
+  const initialLoadTriggeredRef = useRef(false);
   useEffect(() => {
     void enableHostTheme();
-    void loadWorkspaceData();
+    if (!initialLoadTriggeredRef.current) {
+      initialLoadTriggeredRef.current = true;
+      void loadWorkspaceData();
+    }
   }, [loadWorkspaceData]);
 
   useEffect(() => {
@@ -168,8 +273,75 @@ export function App({
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
 
+  const handleRegistered = useCallback((change: EngineeringChange) => {
+    setChanges((prev) => [...prev, change]);
+    setSelectedChangeId(change.id);
+  }, []);
+
+  const handleAnalyzed = useCallback(
+    (change: EngineeringChange, assessment: Assessment) => {
+      setChanges((prev) =>
+        prev.map((c) => (c.id === change.id ? change : c))
+      );
+      handleAssessmentLoaded(change.id, assessment);
+      setSelectedChangeId(change.id);
+    },
+    [handleAssessmentLoaded]
+  );
+
+  const handleRemediationUpdated = useCallback(
+    (change: EngineeringChange, assessment?: Assessment) => {
+      setChanges((prev) =>
+        prev.map((c) => (c.id === change.id ? change : c))
+      );
+      if (assessment) {
+        handleAssessmentLoaded(change.id, assessment);
+      }
+    },
+    [handleAssessmentLoaded]
+  );
+
+  const handleOpenImpact = useCallback(
+    (changeId: string) => {
+      setSelectedChangeId(changeId);
+      navigate('impact');
+    },
+    [navigate]
+  );
+
+  const handleInspectEvidence = useCallback(
+    (
+      changeId: string,
+      finding?: Parameters<
+        NonNullable<Parameters<typeof ImpactExplorer>[0]['onInspectEvidence']>
+      >[1]
+    ) => {
+      setSelectedChangeId(changeId);
+      setEvidenceSearchPreset(finding ? finding.node.code : '');
+      setActiveScreen('evidence');
+      if (typeof window !== 'undefined') {
+        window.location.hash = 'evidence';
+      }
+    },
+    []
+  );
+
+  const handleOpenDecisionRoom = useCallback(
+    (changeId: string) => {
+      setSelectedChangeId(changeId);
+      navigate('decision');
+    },
+    [navigate]
+  );
+
+  const handleBackToCockpit = useCallback(() => navigate('cockpit'), [navigate]);
+  const handleBackToImpact = useCallback(() => navigate('impact'), [navigate]);
+
   const activeChange =
     changes.find((c) => c.id === selectedChangeId) ?? null;
+  const activeCachedAssessment = activeChange
+    ? assessmentsByChangeId[activeChange.id]
+    : undefined;
 
   return (
     <div className="ps-app-shell">
@@ -246,10 +418,7 @@ export function App({
             onRegisterChange={() => navigate('register')}
             onSelectChange={(id) => setSelectedChangeId(id)}
             onRunAnalysis={(id) => void handleRunAnalysis(id)}
-            onOpenImpact={(id) => {
-              setSelectedChangeId(id);
-              navigate('impact');
-            }}
+            onOpenImpact={handleOpenImpact}
             onRetry={() => void loadWorkspaceData()}
           />
         )}
@@ -257,25 +426,10 @@ export function App({
         {activeScreen === 'register' && (
           <ChangeRegistrationForm
             service={service}
-            onRegistered={(change) => {
-              setChanges((prev) => [...prev, change]);
-              setSelectedChangeId(change.id);
-            }}
-            onAnalyzed={(change, assessment) => {
-              setChanges((prev) =>
-                prev.map((c) => (c.id === change.id ? change : c))
-              );
-              setAssessmentsByChangeId((prev) => ({
-                ...prev,
-                [change.id]: assessment,
-              }));
-              setSelectedChangeId(change.id);
-            }}
-            onOpenImpact={(id) => {
-              setSelectedChangeId(id);
-              navigate('impact');
-            }}
-            onBackToCockpit={() => navigate('cockpit')}
+            onRegistered={handleRegistered}
+            onAnalyzed={handleAnalyzed}
+            onOpenImpact={handleOpenImpact}
+            onBackToCockpit={handleBackToCockpit}
           />
         )}
 
@@ -284,24 +438,10 @@ export function App({
             key={activeChange?.id ?? 'none'}
             service={service}
             change={activeChange}
-            onAssessmentLoaded={(changeId, assessment) => {
-              setAssessmentsByChangeId((prev) => ({
-                ...prev,
-                [changeId]: assessment,
-              }));
-            }}
-            onInspectEvidence={(changeId, finding) => {
-              setSelectedChangeId(changeId);
-              setEvidenceSearchPreset(finding ? finding.node.code : '');
-              setActiveScreen('evidence');
-              if (typeof window !== 'undefined') {
-                window.location.hash = 'evidence';
-              }
-            }}
-            onOpenDecisionRoom={(changeId) => {
-              setSelectedChangeId(changeId);
-              navigate('decision');
-            }}
+            initialAssessment={activeCachedAssessment}
+            onAssessmentLoaded={handleAssessmentLoaded}
+            onInspectEvidence={handleInspectEvidence}
+            onOpenDecisionRoom={handleOpenDecisionRoom}
           />
         )}
 
@@ -310,30 +450,24 @@ export function App({
             key={`${activeChange?.id ?? 'none'}:${evidenceSearchPreset}`}
             service={service}
             change={activeChange}
+            initialAssessment={activeCachedAssessment}
             initialFilter={
               evidenceSearchPreset ? { search: evidenceSearchPreset } : undefined
             }
-            onAssessmentLoaded={(changeId, assessment) => {
-              setAssessmentsByChangeId((prev) => ({
-                ...prev,
-                [changeId]: assessment,
-              }));
-            }}
-            onBackToImpact={() => navigate('impact')}
+            onAssessmentLoaded={handleAssessmentLoaded}
+            onBackToImpact={handleBackToImpact}
           />
         )}
 
         {activeScreen === 'decision' && (
-          <StateBlock
-            kind="empty"
-            title="Decision Room (Stage 4)"
-            message={
-              activeChange
-                ? `Selected change: ${activeChange.changeReference} (${activeChange.id}). Rovo investigation and human-gated Jira remediation approval are scheduled for Stage 4.`
-                : 'Select a change in Engineering Cockpit. Decision Room implementation is scheduled for Stage 4.'
-            }
-            actionLabel="Back to Engineering Cockpit"
-            onAction={() => navigate('cockpit')}
+          <DecisionRoom
+            key={activeChange?.id ?? 'none'}
+            service={service}
+            change={activeChange}
+            assessment={activeCachedAssessment}
+            onAssessmentLoaded={handleAssessmentLoaded}
+            onRemediationUpdated={handleRemediationUpdated}
+            onBackToImpact={handleBackToImpact}
           />
         )}
       </main>
