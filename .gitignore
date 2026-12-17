@@ -1,11 +1,63 @@
+﻿# Dependencies
 node_modules/
+src/frontend/node_modules/
+
+# Atlassian Forge local & deployment state
 .forge/
+.forgeignore
+
+# Build & bundle outputs
 dist/
 build/
+src/frontend/dist/
+*.tsbuildinfo
+
+# Test & coverage outputs
 coverage/
+.nyc_output/
+.vitest/
+test-results/
+playwright-report/
+
+# Environment & local secrets
 .env
 .env.*
 !.env.example
+*.pem
+*.key
+
+# Logs & caches
 *.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.cache/
+.turbo/
+.eslintcache
+
+# Python & temporary tooling caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# OS & editor files
 .DS_Store
 Thumbs.db
+desktop.ini
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.swp
+*.tmp
+*.bak
+
+# Local non-product prompts & transient media
+prompts/
+*.mp4
+*.mov
+*.mkv
+*.wav
