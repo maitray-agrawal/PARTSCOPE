@@ -704,4 +704,84 @@ describe('RemediationService', () => {
     const finalChange = await container.changeService.getChange(change.id);
     expect(finalChange.status).toBe('REMEDIATION_CREATED');
   });
+
+  it('demonstrates eventual-consistency race under concurrent overlapping invocations (honest non-strictly-exactly-once bound)', async () => {
+    const backing = new InMemoryStorageAdapter();
+    let releaseSearchBarrier!: () => void;
+    let searchArrivals = 0;
+    const bothSearched = new Promise<void>((resolve) => {
+      releaseSearchBarrier = resolve;
+    });
+    let createdCount = 0;
+    const createdStore: JiraIssueMatch[] = [];
+
+    const concurrentJira: JiraClient = {
+      findIssuesByLabel: async (projectKey, label) => {
+        searchArrivals += 1;
+        if (searchArrivals >= 2) {
+          releaseSearchBarrier();
+        } else {
+          await bothSearched;
+        }
+        return createdStore.filter(
+          (m) => m.projectKey === projectKey && m.labels.includes(label)
+        );
+      },
+      createIssue: async (input) => {
+        createdCount += 1;
+        const key = `${input.projectKey}-${200 + createdCount}`;
+        const item: JiraIssueMatch = {
+          id: String(200 + createdCount),
+          key,
+          projectKey: input.projectKey,
+          labels: input.labels ?? [],
+        };
+        createdStore.push(item);
+        return { key, id: item.id, url: `https://example.atlassian.net/browse/${key}` };
+      },
+    };
+
+    const container = createPartscopeContainer(backing, concurrentJira);
+    const change = await container.changeService.registerChange(
+      {
+        changeReference: 'SCN-RACE-1',
+        supplier: 'Apex',
+        oldComponentId: 'P-204',
+        proposedComponentId: 'P-204B',
+        summary: 'Concurrent race transparency test',
+        projectKey: 'PSQA',
+      },
+      'reviewer-1'
+    );
+    await container.assessmentService.analyzeChange(change.id);
+    const proposal = await container.remediationService.proposeRemediation({
+      changeId: change.id,
+      targetProjectKey: 'PSQA',
+    });
+    const t0 = proposal.tasks[0].id;
+    await container.remediationService.recordDecision(
+      {
+        changeId: change.id,
+        proposalId: proposal.id,
+        decision: 'APPROVE',
+        approvedTaskIds: [t0],
+      },
+      'reviewer-1'
+    );
+
+    const [resA, resB] = await Promise.all([
+      container.remediationService.createRemediation(
+        { changeId: change.id, proposalId: proposal.id, idempotencyKey: 'race-key' },
+        'reviewer-1'
+      ),
+      container.remediationService.createRemediation(
+        { changeId: change.id, proposalId: proposal.id, idempotencyKey: 'race-key' },
+        'reviewer-1'
+      ),
+    ]);
+
+    expect(resA.createdIssueKeys.length).toBe(1);
+    expect(resB.createdIssueKeys.length).toBe(1);
+    expect(createdCount).toBe(2);
+  });
 });

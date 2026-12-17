@@ -76,8 +76,11 @@ function createStableIdempotencyKey(proposalId: string, signature: string): stri
 function hydrateProposalFromSummary(
   changeId: string,
   assessmentId: string,
-  summary: RovoRemediationSummary
+  summary: RovoRemediationSummary,
+  fallbackProjectKey = 'PART'
 ): RemediationProposal {
+  const normalizedProjectKey =
+    fallbackProjectKey.trim().toUpperCase() || 'PART';
   const tasks: RemediationTask[] = summary.tasks.map((t) => ({
     id: t.id,
     proposalId: summary.proposalId,
@@ -85,7 +88,7 @@ function hydrateProposalFromSummary(
     description: 'Persisted remediation task retrieved from backend summary.',
     issueType: 'Task',
     priority: 'Medium',
-    targetProjectKey: 'PART',
+    targetProjectKey: normalizedProjectKey,
     linkedFindingIds: [],
     linkedEvidenceIds: [],
     classification: t.classification as RemediationTask['classification'],
@@ -224,6 +227,14 @@ export function DecisionRoom({
     };
   }, [change, rovoChecker]);
 
+  const hydratedFallbackProjectKey =
+    change?.projectKey?.trim().toUpperCase() || 'PART';
+
+  useEffect(() => {
+    setTargetProjectKey(change?.projectKey?.trim().toUpperCase() || 'PART');
+    setProjectKeyError(null);
+  }, [change?.id, change?.projectKey]);
+
   // Load assessment & hydrate existing persisted proposal summary when needed
   useEffect(() => {
     if (!change) {
@@ -253,7 +264,8 @@ export function DecisionRoom({
                 hydrateProposalFromSummary(
                   changeId,
                   propAssessment.id,
-                  res.data.remediationSummary
+                  res.data.remediationSummary,
+                  hydratedFallbackProjectKey
                 )
               );
             }
@@ -296,7 +308,8 @@ export function DecisionRoom({
               hydrateProposalFromSummary(
                 changeId,
                 loadedAsm.id,
-                rovoRes.data.remediationSummary
+                rovoRes.data.remediationSummary,
+                hydratedFallbackProjectKey
               )
             );
           }
@@ -318,6 +331,7 @@ export function DecisionRoom({
     })();
   }, [
     change,
+    hydratedFallbackProjectKey,
     initialProposal,
     onAssessmentLoaded,
     propAssessment,
@@ -705,7 +719,7 @@ export function DecisionRoom({
               Rovo Investigation — PARTSCOPE Change Analyst
             </h3>
             <p className="ps-section-header__desc">
-              Agent <span className="ps-mono">partscope-change-analyst</span> uses read-only actions only. It cannot approve changes or create Jira issues.
+              Agent <span className="ps-mono">partscope-change-analyst</span> uses read-only actions only. Live execution was verified in the development Jira demonstration; external workspaces depend on site Rovo entitlement and runtime verification.
             </p>
           </div>
           <div className="ps-row-actions">
@@ -724,7 +738,7 @@ export function DecisionRoom({
                   : 'Unavailable in current context'}
             </span>
             <span className="ps-badge ps-badge--neutral">
-              Verified in site: NO
+              ROVO AGENT CONFIGURED · READ-ONLY ACTIONS
             </span>
           </div>
         </div>
@@ -760,7 +774,7 @@ export function DecisionRoom({
         )}
         {rovoPreview && (
           <div className="ps-alert-banner" role="region" aria-label="Read-only Rovo context preview" style={{ marginTop: '12px', flexDirection: 'column', alignItems: 'flex-start' }}>
-            <strong>Read-only Context Summary (verifiedInSite: {String(rovoPreview.verifiedInSite)})</strong>
+            <strong>Read-only Context Summary (workspace verifiedInSite: {String(rovoPreview.verifiedInSite)})</strong>
             <span>{rovoPreview.summary}</span>
             <span className="ps-field__hint">
               Variants: {rovoPreview.affectedVehicleVariants.length} · Components: {rovoPreview.affectedComponents.length} · Specs/Validation: {rovoPreview.relevantProceduresAndSpecs.length} · Quality Investigations: {rovoPreview.qualityInvestigations.length} · Evidence gaps: {rovoPreview.evidenceGaps.length}

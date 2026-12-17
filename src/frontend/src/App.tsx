@@ -369,7 +369,14 @@ export function App({
 
         <div className="ps-header__status">
           {health ? (
-            <span className="ps-health-pill" title={health.service}>
+            <span
+              className="ps-health-pill"
+              title={
+                health.activeDatasetId
+                  ? `${health.activeDatasetId} v${health.activeDatasetVersion ?? '1.0.0'}`
+                  : health.service
+              }
+            >
               Dataset: {health.datasetNodeCount} nodes ({health.datasetValidationStatus ?? 'READY'})
             </span>
           ) : healthError ? (
