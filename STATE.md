@@ -1,7 +1,8 @@
 # PARTSCOPE — Repository & Environment State (`STATE.md`)
 
-- **Timestamp:** 2026-12-18 23:17 IST
-- **Phase Completed:** Phase 0 — Sync and State Check (No Code Changes)
+- **Timestamp:** 2026-12-18 23:39 IST
+- **Active Working Branch:** `main` (landed from `quality/codegeist-winner-readiness` @ `e72bd70`)
+- **CI result:** `NOT CHECKED - verify in GitHub Actions tab` (`gh` CLI unauthenticated)
 
 ---
 
@@ -9,10 +10,10 @@
 
 | Reference | SHA / Status | Notes |
 |---|---|---|
-| **Local branch** | `quality/codegeist-winner-readiness` | Active working branch |
-| **Local `HEAD`** | `6203732703be25fb4c5706cc8dc0d5fee54bb3ab` | `16` commits ahead of `origin/quality/codegeist-winner-readiness`; working tree clean at Phase 0 start |
-| **`origin/quality/codegeist-winner-readiness`** | `c76e71e486a60555edbd4c215192f1fbd3f7a4b9` | Remote feature branch base (not yet pushed; awaiting Phase 4) |
-| **`origin/main`** | `a9c63753f04dd93aaf9c64dd34a7096ed6168bfc` | **Unchanged since `a9c6375`** (`git log a9c6375..origin/main` empty; no merge required) |
+| **Local `main`** | `e72bd700975496dd5d102e2d8207582416d8b2e3` | Fast-forward merged from `quality/codegeist-winner-readiness` |
+| **`origin/main`** | `e72bd700975496dd5d102e2d8207582416d8b2e3` | Ahead `0` / Behind `0` (pushed `a9c6375..e72bd70`) |
+| **`origin/quality/codegeist-winner-readiness`** | `e72bd700975496dd5d102e2d8207582416d8b2e3` | Untouched safety copy / remote backup |
+| **Rollback Tag (`pre-overnight-main`)** | `a9c63753f04dd93aaf9c64dd34a7096ed6168bfc` | Pushed to `origin` (`refs/tags/pre-overnight-main`) |
 | **`git diff c76e71e -- manifest.yml`** | **Empty** | `manifest.yml`, Rovo agent key/prompt/actions, scopes, and app ID untouched |
 
 ---
@@ -21,17 +22,8 @@
 
 | Check / Environment | Observed Status | Details |
 |---|---|---|
-| **`npm run build`** (`HEAD` @ `6203732`) | **PASS** | `tsc -p tsconfig.build.json` + Vite UI build (`268 modules transformed`, `0` errors) |
+| **Full Suite on `main @ e72bd70`** | **PASS (mocked)** | `typecheck`, `typecheck:ui`, `lint`, `vitest` (`27/27 files, 152/152 tests`), `build`, `forge lint -e development` (`No issues found.`) |
 | **Forge `development` (`default`)** | **Active (`v2.12.0` / major `2`)** | Deployed `2026-12-18T13:03:55.268Z` by Maitray Agrawal (`Success`, expires `2027-03-18`); installed on `one-atlas-euxm.atlassian.net: Jira` (`7c060b98-a441-4594-bbc2-ab68b00f03b5`, `Up-to-date`) |
 | **Forge `production`** | **`v2.0.0` (`Success`)** | Deployed `2026-12-17T07:05:15.479Z` (untouched; baseline `57fc8cf2`) |
 | **Forge `staging`** | Unused / untouched | — |
 | **Live Browser Acceptance (`v2.12.0`)** | **NOT TESTED** | Pending manual verification in Jira Cloud |
-
----
-
-## 3. Hard Guardrails Active
-
-- `manifest.yml`, Rovo agent key/prompt/action definitions, scopes, egress, and app ID remain locked (`c76e71e`).
-- Zero `production` / `staging` deploys until explicit `PROMOTE APPROVED`.
-- At most `2` remaining `forge deploy -e development` runs.
-- Next gated step: **Phase 1** (documentation alignment, `KI` reconciliation in `docs/KNOWN_ISSUES.md`, archiving blended top-level submission drafts, and repo secrets scan) upon confirmation to proceed.
