@@ -15,7 +15,7 @@ Status vocabulary used across all entries: `FIXED` · `PARTIALLY FIXED` · `OPEN
 | `KI-05` | Medium | Data Integration | Uses bundled synthetic fixtures; no live PLM/ERP/BOM connectors | `OPEN` |
 | `KI-06` | Medium | Dataset Ingestion | No UI or resolver workflow for bulk external dataset upload | `OPEN` |
 | `KI-07` | Medium | Concurrency / Jira Indexing | Concurrent `createRemediation` calls during JQL lag can race; post-JQL KVS re-check narrows staggered race only | `OPEN` |
-| `KI-08` | Low | Fixture Consistency | Backend runtime reconciled on `1bb0ccf`; UI cycle mock & legacy seed kept intentionally separate | `PARTIALLY FIXED` |
+| `KI-08` | Low | Fixture Consistency | Backend runtime (`12` nodes), legacy `SYNTHETIC_SEED_DATASET` (`11` nodes), and UI mock (`12` nodes) all align `P-204B` & `P-999B` | `PARTIALLY FIXED` |
 | `KI-09` | Low | Test Coverage | `ForgeKvsAdapter.ts` has 0% unit coverage (exercised live in Forge dev only) | `OPEN` |
 | `KI-10` | Low | Platform Versioning | `manifest.yml` uses `nodejs22.x`; `@forge/cli` `16.2.0` update available | `OPEN` |
 | `KI-11` | Low | UI Hydration | Reloading Decision Room hydrates via Rovo summary without full task descriptions | `OPEN` |
@@ -130,7 +130,7 @@ Status vocabulary used across all entries: `FIXED` · `PARTIALLY FIXED` · `OPEN
 ### `KI-08` — Intentional Separation of UI Cycle-Demo Mock Fixture (`MOCK_DEPENDENCY_DATASET`) & Legacy Seed
 - **Severity:** Low
 - **Area:** `data/fixtures/p204-change-dataset.json`, `src/backend/fixtures/syntheticSeed.ts`, `src/frontend/src/services/mockFixtures.ts`
-- **Description:** Backend defaults (`GraphRepository` + `src/index.ts` + workflow/Rovo/contract integration tests) are now unified onto authoritative `data/fixtures/p204-change-dataset.json` (`12` nodes including `COMP-P-999B`, `8` findings `6C/1P/1U`, `EV-UNRESOLVED-701`). `SYNTHETIC_SEED_DATASET` (`10` nodes, `7` findings) is preserved explicitly as a legacy secondary unit-test fixture, and `MOCK_DEPENDENCY_DATASET` (`12` nodes including cycle node `COMP-C-205` + `COMP-P-999B`, `8` findings) is preserved for Vite standalone cycle demonstrations (`tests/frontend/mockService.test.ts`).
+- **Description:** Backend defaults (`GraphRepository` + `src/index.ts` + workflow/Rovo/contract integration tests) are unified onto authoritative `data/fixtures/p204-change-dataset.json` (`12` nodes including `COMP-P-999B`, `8` findings `6C/1P/1U`, `EV-UNRESOLVED-701`). `SYNTHETIC_SEED_DATASET` (`11` nodes including `COMP-P-999B`, `7` findings) is preserved as a secondary unit-test fixture, and `MOCK_DEPENDENCY_DATASET` (`12` nodes including cycle node `COMP-C-205` + `COMP-P-999B`, `8` findings) is preserved for Vite standalone cycle demonstrations (`tests/frontend/mockService.test.ts`).
 - **Reproduction Steps:** Compare standalone Vite mock dev mode (`COMP-C-205` cyclic finding) with live Forge runtime (`VAL-LATCH-10` instead of `COMP-C-205`).
 - **Expected Behaviour:** Live Forge and backend integration suites share one canonical P-204 source of truth (`data/fixtures/p204-change-dataset.json`); secondary cycle/edge fixtures remain explicitly scoped.
 - **Actual Behaviour:** Backend default, Forge runtime, and workflow tests are unified on `p204-change-dataset.json`, while `mockFixtures.ts` continues to exercise cycle warnings in Vite mock mode.
