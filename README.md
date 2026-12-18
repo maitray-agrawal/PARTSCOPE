@@ -40,7 +40,7 @@ PARTSCOPE executes inside Jira Cloud (`jira:globalPage` and `jira:projectPage`) 
 
 | Module / Screen | Key Capabilities |
 |---|---|
-| **Engineering Cockpit** | Displays live runtime mode (`MODE: FORGE`), active dataset diagnostics (`Dataset: 12 nodes (VALID)` on reconciled builds; `11 nodes (VALID)` on Production `v2.0.0`), registered changes, KPI rollups, and analysis triggers. |
+| **Engineering Cockpit** | Displays live runtime mode (`MODE: FORGE`), active dataset diagnostics (`Dataset: 11 nodes (VALID)` on deployed `v2.0.0` / `v2.9.0`; `12 nodes (VALID)` on branch `1bb0ccf`), registered changes, KPI rollups, and analysis triggers. |
 | **Register Change** | Validates supplier reference, component substitution (`oldComponentId` ≠ `proposedComponentId`, both type `COMPONENT`), and optional Jira project key; provides `P-204 → P-204B` and `P-999 → P-999B` synthetic examples. |
 | **Impact Explorer** | Renders interactive SVG dependency graph + keyboard-accessible list view grouped by node type, preserving visual distinction across `CONFIRMED` (solid green), `POTENTIAL` (dashed amber), and `UNKNOWN` (dotted slate) with hop depth, path traces, and alternate-path counters (`+1 path`). |
 | **Evidence Matrix** | Lists every finding-to-evidence provenance link (`18` links in the P-204 demo), filters/sorts by gap status (`OUTDATED`, `MISSING`, `CONFLICTING`), and opens a read-only inspection drawer (e.g. unresolved reference `EV-UNRESOLVED-701`). |
@@ -83,12 +83,12 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for deep technical boundaries
 
 > **Synthetic Data Disclosure:** Every component, harness, vehicle variant, specification, validation procedure, quality investigation, and evidence record in `data/fixtures/p204-change-dataset.json` is **100% synthetic demonstration data**.
 
-- **Dataset:** `partscope-p204-external-v1` (`v1.0.0`): `12` nodes (`11` core nodes + `COMP-P-999B` no-impact replacement; `11` nodes on frozen Production `2.0.0`), `9` dependencies, `7` catalog evidence records (`VALID`, `0` errors, `1` warning on `DEP-07` citing `EV-UNRESOLVED-701`).
+- **Dataset:** `partscope-p204-external-v1` (`v1.0.0`): `11` nodes on deployed Production `v2.0.0` and Development `v2.9.0` (`12` nodes including isolated `COMP-P-999B` on unreleased branch `1bb0ccf`), `9` dependencies, `7` catalog evidence records (`VALID`, `0` errors, `1` warning on `DEP-07` citing `EV-UNRESOLVED-701`).
 - **Expected Assessment for `COMP-P-204 → COMP-P-204B`:**
   - **`9`** graph nodes (`COMP-P-204` root + **`8`** downstream findings), **`8`** traversed edges
   - Classifications: **`6 CONFIRMED`**, **`1 POTENTIAL`** (`VAR-FLEET-VAN` / `VAR-VAN-C2`), **`1 UNKNOWN`** (`QI-2026-07`)
   - Evidence provenance across findings: **`18`** finding-evidence links, **`4`** non-current evidence records (**`1 OUTDATED`** `EV-OLD-301`, **`2 MISSING`** `EV-MISSING-501` & synthesized `EV-UNRESOLVED-701`, **`1 CONFLICTING`** `EV-CONFLICT-401` conflicting with `EV-SPEC-201`)
-  - No-impact boundary case (`P-999 → P-999B`): **`0`** downstream findings.
+  - No-impact boundary case (`P-999 → P-999B`): **`0`** downstream findings *(available on branch `1bb0ccf` + standalone UI mock mode; `COMP-P-999B` is absent in deployed `v2.0.0` and `v2.9.0`, so judges on `v2.0.0`/`v2.9.0` should test `P-204 → P-204B` only)*.
 
 ---
 
@@ -135,12 +135,12 @@ https://developer.atlassian.com/console/install/7b1ea5cb-2111-4071-9d7e-95794268
 ## 7. Judge Quick-Start Instructions
 
 1. **Works immediately without pre-configured Jira projects:**
-   - Open Jira **Apps → PARTSCOPE** (`jira:globalPage`). Confirm **`MODE: FORGE`** and **`Dataset: 12 nodes (VALID)`** (or `11 nodes (VALID)` on Production `v2.0.0`).
+   - Open Jira **Apps → PARTSCOPE** (`jira:globalPage`). Confirm **`MODE: FORGE`** and **`Dataset: 11 nodes (VALID)`** on deployed Production `v2.0.0` and Development `v2.9.0` *(unreleased branch `1bb0ccf` displays `12 nodes (VALID)`)*.
    - Click **Register change** → **Fill P-204 → P-204B example** → **Register change** → **Run impact analysis**.
    - Explore **Impact Explorer** (`8` findings, `6 CONFIRMED / 1 POTENTIAL / 1 UNKNOWN`) and **Evidence Matrix** (`18` links, `4` non-current gaps including `EV-UNRESOLVED-701`).
    - Open **Decision Room** and click **Preview Rovo Context** (or **Investigate with Rovo** if Atlassian Rovo is enabled on your site).
 2. **Requires an existing destination Jira project (`Browse Projects` + `Create Issues`):**
-   - Before proposing remediation in **Decision Room**, enter a **valid project key from your own Jira site** (for example `ENG`, `KAN`, or `TEST`) into **Target Jira project key \*** (auto-filled automatically when opened inside a Jira Project sidebar via `jira:projectPage`, and validated against Jira before saving in merged `main`; note: deployed Production `v2.0.0` defaults visually to `PART`, so overwrite `PART` with your site's real key when testing `v2.0.0`).
+   - Before proposing remediation in **Decision Room**, enter a **valid project key from your own Jira site** (for example `ENG`, `KAN`, or `TEST`) into **Target Jira project key \*** (validated against Jira and editable before creation in `v2.9.0` / `main @ a9c6375`; note: deployed Production `v2.0.0` defaults visually to `PART`, so overwrite `PART` with your site's real key when testing `v2.0.0`).
    - Click **Propose Remediation Tasks** → review tasks (`PENDING_APPROVAL`) → **Approve All Tasks** / **Approve Selected** → **Create Jira Tasks**.
 
 See [`docs/JUDGE_ACCEPTANCE.md`](docs/JUDGE_ACCEPTANCE.md) for the full 11-step clean-site acceptance procedure.
@@ -149,14 +149,15 @@ See [`docs/JUDGE_ACCEPTANCE.md`](docs/JUDGE_ACCEPTANCE.md) for the full 11-step 
 
 ## 8. Testing & Quality Snapshot
 
-Release state and verification separation on merged `main` (`965cfb2ea1b716a83516b999ab658453de024438`, PR `#4` — `PARTSCOPE CI — Run #47 — SUCCESS`):
+Release state and verification separation across **deployed `v2.0.0` (`57fc8cf2`)**, **deployed `v2.9.0` (`main @ a9c6375`)**, and **branch `quality/codegeist-winner-readiness` (`1bb0ccf`)**:
 
 | Scope | Outcome | Details |
 |---|---|---|
-| **Branch / Local Suite (`quality/codegeist-winner-readiness`)** | PASS | Runs on Node.js `24.22.1`: `typecheck`, `typecheck:ui`, `lint`, `npm test -- --coverage` (**25 files · 138 passed · 0 failed · 0 skipped**; **83.38% Stmts · 81.63% Branch · 86.27% Funcs · 83.38% Lines**), and `npm run build` |
-| **GitHub `main` (`a9c6375`)** | PASS | Prior merged `main` baseline verified via PR #4 (`CI Run #47`) and PR #5 (`docs/release-state-consistency`) |
-| **Local Forge Manifest Validation** | PASS | `forge lint` (`@forge/cli@16.1.0`) — `No issues found.` (requires authenticated Forge CLI; Forge runtime in [`manifest.yml`](manifest.yml) is `nodejs22.x`) |
-| **Forge Production Deployment** | **`2.0.0` LIVE** | Deployed from protected baseline `57fc8cf2a6958b0ebcbe0af844935e16467e2119` (`forge eligibility -e production`: **Eligible**). *Merging PR `#4` into `main` does not automatically deploy updated code to Forge.* |
+| **GitHub `main` (`a9c6375` / PR `#4` `965cfb2` + PR `#5`)** | PASS (CI Run `#47`) | Baseline automated/mocked suite on Node.js `24.22.1`: `typecheck`, `typecheck:ui`, `lint`, `npm test -- --coverage` (**24 files · 133 passed · 0 failed · 0 skipped**), and `npm run build` |
+| **Branch (`quality/codegeist-winner-readiness` @ `1bb0ccf`)** | PASS (Local) | Automated/mocked suite on Node.js `24.22.1`: `typecheck`, `typecheck:ui`, `lint`, `npm test -- --coverage` (**25 files · 138 passed · 0 failed · 0 skipped**; **83.38% Stmts · 81.63% Branch · 86.27% Funcs · 83.38% Lines**), and `npm run build` |
+| **Forge Development (`v2.9.0`)** | **DEPLOYED** | Deployed from `main @ a9c6375` (`11` nodes + PR `#4` hardening). *Live `1bb0ccf` redeploy currently `BLOCKED` by remote Forge Rovo validation (`MANIFEST_INVALID_RULE / Agent not allowed`, Request IDs `260cb95887d1472eac55e36dd6405a13` & `afeaa3e02ff54ba8addd469b3f498d4a`).* |
+| **Local Forge Manifest Validation** | PASS | `forge lint -e development` (`@forge/cli@16.1.0`) — `No issues found.` (Forge runtime in [`manifest.yml`](manifest.yml) is `nodejs22.x`) |
+| **Forge Production (`2.0.0`)** | **`2.0.0` LIVE** | Deployed from protected baseline `57fc8cf2a6958b0ebcbe0af844935e16467e2119` (`forge eligibility -e production`: **Eligible**; untouched). *Merging code to GitHub never auto-deploys to Forge.* |
 
 See [`docs/RESULTS.md`](docs/RESULTS.md), [`docs/TESTING.md`](docs/TESTING.md), and [`docs/JUDGE_ACCEPTANCE.md`](docs/JUDGE_ACCEPTANCE.md) for full breakdowns and clean-site acceptance instructions.
 

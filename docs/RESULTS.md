@@ -1,22 +1,26 @@
 # PARTSCOPE — Verified Results Report
 
-> **Honesty Rule:** This document separates automated CI/local test results on merged `main` (`965cfb2ea1b716a83516b999ab658453de024438`), historical Jira development-site verification, and the deployed Forge Production `2.0.0` snapshot (`57fc8cf2a6958b0ebcbe0af844935e16467e2119`). No customer adoption, latency SLA, or simulated clean-site results are fabricated.
+> **Honesty Rule:** This document separates automated/mocked unit and integration tests (`main @ a9c6375`: `133` tests across `24` files; winner-readiness branch `1bb0ccf`: `138` tests across `25` files), live Forge `development v2.9.0` (`main @ a9c6375`, `11` nodes), and frozen Forge `production v2.0.0` (`57fc8cf2`, `11` nodes). No customer adoption, latency SLA, live browser pass on `v2.9.0`, or clean-site results are fabricated.
 
 ---
 
-## A. Project Status
+## A. Release-State Matrix
 
-| Item | Verified Value |
+| Track | Source Commit | Dataset & Key Features | Deployment / Verification Status |
+|---|---|---|---|
+| **A. Production `v2.0.0`** | `57fc8cf2a6958b0ebcbe0af844935e16467e2119` | `11` nodes (no `COMP-P-999B`), defaults to `PART`, stale `verifiedInSite: false` copy | **LIVE / PROTECTED** (`2026-12-17T07:05:15.479Z`, `forge eligibility`: Eligible; clean-site external judge install **`BLOCKED`**) |
+| **B. Development `v2.9.0`** | `a9c63753f04dd93aaf9c64dd34a7096ed6168bfc` (includes PR `#4` `965cfb2` & PR `#5`) | `11` nodes (no `COMP-P-999B`) + PR `#4` Jira project check, `updateProposalProject`, `JIRA_RUNTIME_BRIDGE` Rovo preview | **DEPLOYED** (`2026-12-18T08:35:32.308Z`, `Up-to-date` on `one-atlas-euxm.atlassian.net`); **`24` files / `133` tests PASS (`CI Run #47`)**; live browser check **`NOT TESTED`** on `v2.9.0` |
+| **C. Winner-Readiness Branch `1bb0ccf`** | `1bb0ccf5838e85c16c6aa9330a65d1817d8b8608` (`quality/codegeist-winner-readiness`) | **`12` nodes** (adds `COMP-P-999B`), `GraphRepository` unified fallback, inline evidence cards, staggered pre-create KVS check, stress suite | **`25` files / `138` tests PASS**; **DEV DEPLOY `BLOCKED`** by remote Forge Rovo screening (`Agent not allowed`, Request IDs `260cb95887d1472eac55e36dd6405a13` & `afeaa3e02ff54ba8addd469b3f498d4a`) |
+
+| Environment / Artifact Item | Observed Value |
 |---|---|
 | Repository | `https://github.com/maitray-agrawal/PARTSCOPE` |
-| Current GitHub `main` Commit | `965cfb2ea1b716a83516b999ab658453de024438` (PR `#4 — Final hardening` merged `2026-12-17`, including `df6069b` and `c89ba78`) |
-| GitHub Actions CI | `PARTSCOPE CI — Run #47 — SUCCESS` (on exact `main` commit `965cfb2`) |
-| Deployed Production Baseline Commit | `57fc8cf2a6958b0ebcbe0af844935e16467e2119` (prior `main` baseline deployed as Production `2.0.0`) |
-| Production Forge App Version | **`2.0.0`** (deployed `2026-12-17T07:05:15.479Z`; status `Success`; **has not received the PR `#4` hardening changes**) |
-| Production Eligibility (`forge eligibility -e production`) | **Eligible** for the *Runs on Atlassian* program (`v2.0.0`) |
-| Development & Staging Deployments | Active (`2` major versions deployed prior to PR `#4`; development site `one-atlas-euxm.atlassian.net` installation `7c060b98-a441-4594-bbc2-ab68b00f03b5`) |
-| Clean-Tenant External Jira Verification | **`BLOCKED`** (no independent second Jira Cloud tenant available in this workspace) |
-| Live Verification of PR `#4` Project Check & Update | **`NOT TESTED`** against a live/external Jira Cloud tenant (`forge deploy` has not been re-run after PR `#4`) |
+| Current GitHub `main` | `a9c63753f04dd93aaf9c64dd34a7096ed6168bfc` (historical PR `#4` merge commit: `965cfb2ea1b716a83516b999ab658453de024438`, `CI Run #47 — SUCCESS`) |
+| Staging Deployment | `2026-12-17T07:02:32.246Z` (Major v2 from `57fc8cf2`, `Active`, untouched) |
+| Development Installation (`one-atlas-euxm.atlassian.net`) | Installation ID `7c060b98-a441-4594-bbc2-ab68b00f03b5` · Version `2` (`v2.9.0`) · Status `Up-to-date` |
+| Clean-Tenant External Jira Verification | **`BLOCKED`** (requires a second authorized Jira Cloud site) |
+| Live Verification of `v2.9.0` (`PR #4` Project Check & Update) | **`NOT TESTED`** in live Jira browser (`v2.9.0` is deployed; live browser run pending) |
+| Demo Video & YouTube Status | `PARTSCOPE-Codegeist-2026-Demo-FINAL.mp4` prepared externally (`04:43`, `1080p`); **NOT UPLOADED** to YouTube yet |
 
 ---
 
@@ -27,7 +31,7 @@ Validated directly against [`data/fixtures/p204-change-dataset.json`](../data/fi
 | Metric | Result |
 |---|---|
 | Dataset ID & Version | `partscope-p204-external-v1` · `v1.0.0` |
-| Nodes | **12** (`12` unique node IDs including isolated `COMP-P-999B`; `11` in frozen `v2.0.0`) |
+| Nodes | **12** on branch `1bb0ccf` (`11` core nodes + `COMP-P-999B`); **11** on deployed `v2.9.0` and `v2.0.0` |
 | Dependencies | **9** |
 | Catalog Evidence Records | **7** |
 | Validation Status | **`VALID`** |
@@ -49,7 +53,7 @@ Evaluated deterministically by [`ImpactEngine`](../src/engine/ImpactEngine.ts) f
 | `POTENTIAL` Findings | **1** (`VAR-FLEET-VAN` / `VAR-VAN-C2`) |
 | `UNKNOWN` Findings | **1** (`QI-2026-07`) |
 | Alternate Paths Recorded (`+1 path`) | `SPEC-HV-012`, `VAL-THERM-09`, `VAL-LATCH-10` (secondary path via `COMP-P-204 → COMP-H-410 → SPEC-HV-012`) |
-| Isolated No-Impact Case (`P-999 → P-999B`) | **0** downstream findings |
+| Isolated No-Impact Case (`P-999 → P-999B`) | **0** downstream findings *(verified on branch `1bb0ccf` + UI mock; `COMP-P-999B` absent in `v2.0.0` / `v2.9.0`)* |
 
 ---
 
@@ -72,7 +76,7 @@ Evaluated by [`EvidenceService`](../src/engine/EvidenceService.ts) on the `P-204
 ## E. Jira Remediation Results
 
 - **Development Jira Tenant (`one-atlas-euxm.atlassian.net`):** Prior live acceptance testing on synthetic project `PSQA` confirmed human-gated approval followed by separate Jira creation producing traceable issues **`PSQA-1`**, **`PSQA-2`**, and **`PSQA-3`** (`0` failed), while rejecting proposal `PCN-QA-PSQA-C` produced **`0` Jira issues**.
-- **Automated Service & UI Verification (`main @ 965cfb2`):**
+- **Automated Service & UI Verification (`main @ 965cfb2 / a9c6375` & branch `1bb0ccf`):**
   - Mocked `JiraIntegrationService` verifies pre-request validation, ADF `doc` v1 payloads, `401`/`403 → PERMISSION_DENIED`, `404 → NOT_FOUND` on `GET /rest/api/3/project/{key}`, `POST /rest/api/3/search/jql` correlation-label matching, and safe `deriveBrowseUrl` handling (`api.atlassian.com` gateway URLs map to `null`).
   - `RemediationService` tests prove pre-proposal project verification, atomic pre-creation target project updates (`updateProposalProjectKey`), approval reset when destination changes after prior approval, `CONFLICT` immutability once any issue is created, immediate per-task KVS persistence, partial-failure retry recovery, and duplicate-resistance under correlation labels.
 
@@ -82,7 +86,7 @@ Evaluated by [`EvidenceService`](../src/engine/EvidenceService.ts) on the `P-204
 
 - **Manifest & Handlers:** [`manifest.yml`](../manifest.yml) declares `rovo:agent` (`partscope-change-analyst`) bound to three `actionVerb: GET` functions (`rovoGetAssessment`, `rovoGetEvidence`, `rovoGetRemediation`).
 - **Live Development Tenant Evidence:** Previously executed in Jira sidebar (`PCN-2026-204B-NEW`), invoking all three GET actions over `EC-P-204-P-204B` and summarizing findings cleanly.
-- **Privacy & Accuracy Controls (`main @ 965cfb2`):**
+- **Privacy & Accuracy Controls (`main @ a9c6375`, deployed in `dev v2.9.0`):**
   - `toRovoRemediationSummary` strips `approvedBy`, `rejectedBy`, `rejectedAt`, `rejectionReason`, and internal proposal objects.
   - Replaced misleading static `verifiedInSite: false` preview text with truthful runtime availability messaging (`rovoAvailabilityMode: 'JIRA_RUNTIME_BRIDGE'`).
 
@@ -129,16 +133,16 @@ Evaluated by [`EvidenceService`](../src/engine/EvidenceService.ts) on the `P-204
 
 | Verification Tier | Status | Notes |
 |---|---|---|
-| Automated unit, contract, benchmark & React UI tests | **VERIFIED** | 25 files, 138 tests passed (`quality/codegeist-winner-readiness` over unified `p204-change-dataset.json`) using `InMemoryStorageAdapter` and mocked Jira REST / Forge Bridge stubs |
-| Local build & Forge manifest validation | **VERIFIED** | `npm run build` + `forge lint` passed cleanly (`manifest.yml` runtime `nodejs22.x`; CI/local checks on Node `24.22.1`) |
-| Development Jira site (`one-atlas-euxm.atlassian.net`) | **VERIFIED ON PRIOR DEPLOY** | Verified full P-204 workflow, `PSQA-1..3`, rejected proposal `PCN-QA-PSQA-C`, and live Rovo 3-action invocation prior to PR `#4`; newly merged project verification (`verifyProject`) & pre-creation update remain `NOT TESTED` live |
-| Production `2.0.0` deployment & Eligibility | **INTACT / ELIGIBLE** | Production `2.0.0` (`57fc8cf2`) remains untouched (`forge eligibility -e production`: Eligible) and has not received PR `#4` hardening changes |
-| Independent clean-site judge installation (`v2.0.0` & upgrade) | **BLOCKED** | Requires a second external Jira Cloud tenant with site-admin permissions not available in this workspace |
+| Automated unit, contract, benchmark & React UI tests | **PASS** *(mocked/InMemory)* | `main @ a9c6375` (`CI Run #47`): **24 files, 133 tests**; branch `1bb0ccf`: **25 files, 138 tests** using `InMemoryStorageAdapter` and mocked Jira REST / Forge Bridge stubs |
+| Local build & Forge lint | **PASS** | `npm run build` + `forge lint -e development` passed cleanly (`manifest.yml` runtime `nodejs22.x`; CI/local checks on Node `24.22.1`) |
+| Development Jira site (`one-atlas-euxm.atlassian.net` — `v2.9.0`) | **DEPLOYED** / **`NOT TESTED` LIVE** *(on `v2.9.0`)* | Deployed **`v2.9.0`** (`2026-12-18T08:35Z` from `main @ a9c6375`); prior pre-PR #4 deploy verified `PSQA-1..3`, rejected `PCN-QA-PSQA-C`, and live Rovo 3 actions; live browser verification of `v2.9.0` hardening fixes remains **`NOT TESTED`**; `1bb0ccf` redeploy **`BLOCKED`** (`Agent not allowed`) |
+| Production `2.0.0` deployment & Eligibility | **INTACT / ELIGIBLE** | Production `2.0.0` (`57fc8cf2`, `11` nodes) remains untouched (`forge eligibility -e production`: Eligible) and does not contain PR `#4` or `1bb0ccf` changes |
+| Independent clean-site judge installation (`v2.0.0`) | **`BLOCKED`** | Requires a second external Jira Cloud tenant with site-admin permissions not available in this workspace |
 
 ---
 
 ## J. Results Summary
 
-**Demonstrated:** The deterministic graph engine, evidence-completeness analyzer, read-only privacy-minimized Rovo layer, two-step human-gated Jira remediation pipeline, and merged Decision Room project-key validation/correction fixes (`main @ 965cfb2`, PR `#4`) compile cleanly, pass all 133 automated tests, pass GitHub Actions `PARTSCOPE CI — Run #47`, and pass `forge lint`.
+**Demonstrated (Automated / Local):** On `main @ a9c6375` (`24` files / `133` tests via `CI Run #47`) and winner-readiness branch `1bb0ccf` (`25` files / `138` tests, `83.38%` stmts, `81.63%` branch), the deterministic engine, evidence evaluator, privacy-minimized Rovo actions, project-key validation/correction flow, staggered KVS pre-create re-check, and 12-node `P-204`/`P-999B` reconciliation pass all automated checks and `forge lint -e development`.
 
-**Unverified in live runtime:** (1) Clean-tenant manual judge installation on an independent Jira Cloud site (`BLOCKED`), and (2) live Forge execution of the merged PR `#4` project-key verification (`GET /rest/api/3/project/{key}`), `updateProposalProject`, and updated Rovo preview copy against a live/external Jira tenant (`NOT TESTED` until deployed).
+**Deployed vs. Blocked / Unverified Live:** `development v2.9.0` (`main @ a9c6375`, `11` nodes) is live on `one-atlas-euxm.atlassian.net` (browser check **`NOT TESTED`** on `v2.9.0`); Production `v2.0.0` (`57fc8cf2`, `11` nodes) stays untouched; redeploying branch `1bb0ccf` to `development` is **`BLOCKED`** by remote Rovo validation (`Agent not allowed`, Request IDs `260cb95887d1472eac55e36dd6405a13` and `afeaa3e02ff54ba8addd469b3f498d4a`); clean-site external installation is **`BLOCKED`**; and the demo video is **`NOT UPLOADED`** to YouTube yet.

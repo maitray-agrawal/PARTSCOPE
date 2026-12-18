@@ -16,7 +16,7 @@ forge lint              # Authenticated Forge manifest validation
 
 ---
 
-## 2. Test Suite Inventory (`25` Files · `138` Tests)
+## 2. Test Suite Inventory (`24` Files / `133` Tests on `main @ a9c6375`; `25` Files / `138` Tests on Branch `1bb0ccf`)
 
 | Category | Files | Focus |
 |---|---|---|
@@ -30,21 +30,28 @@ forge lint              # Authenticated Forge manifest validation
 
 ---
 
-## 3. Reproducing the Primary Synthetic Scenario (`P-204 → P-204B`)
+## 3. Reproducing by Release Track
 
-1. Ensure active dataset is `data/fixtures/p204-change-dataset.json` (`partscope-p204-external-v1`, `v1.0.0`) — automatically bundled in Forge production (`src/index.ts`) and tested directly in `tests/fixtures/` + `tests/frontend/interaction.test.tsx`.
-2. Register `oldComponentId: "P-204"`, `proposedComponentId: "P-204B"`, supplier `"Kestrel Connect Systems"`, reference `"PCN-2026-204B-NEW"`.
-3. Run `analyzeChange` → expect **`8`** findings (**`6 CONFIRMED`**, **`1 POTENTIAL`**, **`1 UNKNOWN`**), **`18`** finding-evidence rows, and **`4`** non-current gap records (`EV-OLD-301` `OUTDATED`, `EV-MISSING-501` & `EV-UNRESOLVED-701` `MISSING`, `EV-CONFLICT-401` `CONFLICTING`).
-4. Verify no-impact control `P-999 → P-999B` returns **`0`** downstream findings.
-5. In Decision Room, verify:
-   - `Preview Rovo Context` reads backend context without modifying state or misreporting site Rovo verification.
-   - `Propose Remediation Tasks` requires a valid destination Jira project key (`GET /rest/api/3/project/{key}` in Forge mode).
-   - Approving tasks leaves **`0`** Jira issues created until `Confirm Jira Issue Creation` runs.
-   - Rejecting a proposal creates **`0`** Jira issues.
+> **Automated / Mocked vs. Live Browser Tests:** Vitest suites below execute deterministically offline with `InMemoryStorageAdapter` and mocked Jira REST / Forge Bridge stubs. Live Jira Cloud behavior requires manual browser verification in an authenticated Atlassian tenant.
+
+### Track A — Production `v2.0.0` (`57fc8cf2`, `11` nodes)
+1. Confirm header shows **`MODE: FORGE`** and **`Dataset: 11 nodes (VALID)`**.
+2. Register **`P-204 → P-204B`** (`PCN-2026-204B-NEW`) → `analyzeChange` produces **`8`** findings (**`6 CONFIRMED`**, **`1 POTENTIAL`**, **`1 UNKNOWN`**), **`18`** finding-evidence rows, and **`4`** non-current gap records (`EV-OLD-301` `OUTDATED`, `EV-MISSING-501` & `EV-UNRESOLVED-701` `MISSING`, `EV-CONFLICT-401` `CONFLICTING`).
+3. **Do NOT run `P-999 → P-999B`** on `v2.0.0` (`COMP-P-999B` is absent in `v2.0.0` and fails with `NOT_FOUND`).
+4. In Decision Room, **replace the default `'PART'` string** with an existing disposable project key on your site before clicking **Propose Remediation Tasks**.
+
+### Track B — Development `v2.9.0` (`main @ a9c6375`, `11` nodes + PR `#4` Hardening)
+1. Confirm header shows **`MODE: FORGE`** and **`Dataset: 11 nodes (VALID)`**.
+2. Register and analyze **`P-204 → P-204B`** (`8` findings, `6C / 1P / 1U`, `18` links, `4` gaps). **Do NOT run `P-999 → P-999B`** (`COMP-P-999B` is not in `v2.9.0`).
+3. In Decision Room: verify no `'PART'` default appears, test invalid project rejection (`GET /rest/api/3/project/{key}`), enter a valid disposable project key, create a proposal, test `Update Project Key` before Jira creation, verify approval + separate confirmation creates Jira issues, and verify `Update Project Key` disappears afterward (plus `Reject Proposal` creates `0` issues). Live browser checks on `v2.9.0` are currently **`NOT TESTED`** (see [`JUDGE_ACCEPTANCE.md`](JUDGE_ACCEPTANCE.md)).
+
+### Track C — Branch `quality/codegeist-winner-readiness` (`1bb0ccf`, `12` nodes, Not Deployed)
+1. Bundled `data/fixtures/p204-change-dataset.json` contains **`12` nodes** including `COMP-P-999B` and is verified automatically in **`25` Vitest files / `138` tests** (`tests/fixtures/`, `tests/backend/DeterministicEngineStress.test.ts`, `tests/frontend/interaction.test.tsx`).
+2. Both **`P-204 → P-204B`** (`8` findings) and **`P-999 → P-999B`** (`0` downstream findings), plus inline supporting evidence cards in `ImpactExplorer` and the staggered KVS pre-create re-check, run on branch `1bb0ccf` / local Vitest (`development` deploy of `1bb0ccf` is **`BLOCKED`** by remote Forge Rovo screening).
 
 ---
 
 ## 4. Test Boundaries
 
 - Vitest suites use `InMemoryStorageAdapter` and deterministic mocked `JiraClient` / HTTP stubs; they prove domain logic, contracts, and UI flows, **not** live Jira tenant behavior.
-- Live Jira/Rovo behavior requires interactive execution inside an Atlassian Cloud tenant (previously exercised on `one-atlas-euxm.atlassian.net`; independent clean-site acceptance procedure documented in [`JUDGE_ACCEPTANCE.md`](JUDGE_ACCEPTANCE.md)).
+- Independent clean-tenant Jira Cloud installation remains **`BLOCKED`** until a second authorized Jira site is available; live acceptance steps are documented in [`JUDGE_ACCEPTANCE.md`](JUDGE_ACCEPTANCE.md).

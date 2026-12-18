@@ -8,17 +8,18 @@ Status vocabulary used across all entries: `FIXED` · `PARTIALLY FIXED` · `OPEN
 
 | ID | Severity | Area | Summary | Status |
 |---|---|---|---|---|
-| `KI-01` | High | Decision Room / Production `2.0.0` | Default `PART` project key & missing pre-creation correction in live `v2.0.0` (fixed in merged `main @ 965cfb2`, undeployed) | `PARTIALLY FIXED` |
-| `KI-02` | Medium | Rovo Preview / Production `2.0.0` | Stale `verifiedInSite: false` banner in `v2.0.0` preview (replaced in merged `main @ 965cfb2`, undeployed) | `PARTIALLY FIXED` |
+| `KI-01` | High | Decision Room / `v2.0.0` | Default `PART` key & missing pre-create correction in `v2.0.0` (fixed in `main @ a9c6375` & `dev v2.9.0`; open in frozen `v2.0.0`) | `PARTIALLY FIXED` |
+| `KI-02` | Medium | Rovo Preview / `v2.0.0` | Stale `verifiedInSite: false` banner in `v2.0.0` (fixed in `main @ a9c6375` & `dev v2.9.0`; open in frozen `v2.0.0`) | `PARTIALLY FIXED` |
 | `KI-03` | High | Clean-Tenant Verification | Fresh external Jira tenant judge install unverified in this workspace | `BLOCKED` |
 | `KI-04` | Medium | Rovo Entitlement | Live Rovo agent sidebar requires tenant Rovo entitlement | `OPEN` |
 | `KI-05` | Medium | Data Integration | Uses bundled synthetic fixtures; no live PLM/ERP/BOM connectors | `OPEN` |
 | `KI-06` | Medium | Dataset Ingestion | No UI or resolver workflow for bulk external dataset upload | `OPEN` |
-| `KI-07` | Medium | Concurrency / Jira Indexing | Concurrent `createRemediation` calls during JQL indexing lag can race | `OPEN` |
-| `KI-08` | Low | Fixture Consistency | Separate internal test/mock datasets differ slightly from `data/fixtures/p204-change-dataset.json` | `OPEN` |
-| `KI-09` | Low | Test Coverage | `ForgeKvsAdapter.ts` has 0% unit coverage (tested via live Forge dev only) | `OPEN` |
+| `KI-07` | Medium | Concurrency / Jira Indexing | Concurrent `createRemediation` calls during JQL lag can race; post-JQL KVS re-check narrows staggered race only | `OPEN` |
+| `KI-08` | Low | Fixture Consistency | Backend runtime reconciled on `1bb0ccf`; UI cycle mock & legacy seed kept intentionally separate | `PARTIALLY FIXED` |
+| `KI-09` | Low | Test Coverage | `ForgeKvsAdapter.ts` has 0% unit coverage (exercised live in Forge dev only) | `OPEN` |
 | `KI-10` | Low | Platform Versioning | `manifest.yml` uses `nodejs22.x`; `@forge/cli` `16.2.0` update available | `OPEN` |
 | `KI-11` | Low | UI Hydration | Reloading Decision Room hydrates via Rovo summary without full task descriptions | `OPEN` |
+| `KI-12` | High | Forge Deploy Screening | `forge deploy -e development` of `1bb0ccf` rejected by remote Rovo check (`Agent not allowed`) | `BLOCKED` |
 
 ---
 
@@ -34,11 +35,11 @@ Status vocabulary used across all entries: `FIXED` · `PARTIALLY FIXED` · `OPEN
 - **Expected Behaviour:** Empty/site-project context prompting an explicit existing project key, pre-proposal verification via `GET /rest/api/3/project/{key}`, and editable project key before any Jira issue is created.
 - **Actual Behaviour:**
   - In deployed **Production `2.0.0`**: defaults to `'PART'`, creates proposal with `targetProjectKey: 'PART'`, and fails at `Create Jira Tasks` without in-UI project correction.
-  - On merged **`main @ 965cfb2` (PR `#4`)**: fixed cleanly (`''` default, `jira:projectPage` context lookup via `view.getContext()`, `verifyProject()` check on propose/update, `updateProposalProject` resolver + UI edit locked automatically once any issue is created), **not yet deployed to Forge**.
-- **Status:** `PARTIALLY FIXED` (merged to `main` via PR `#4` and passing CI Run `#47`; **not yet deployed to Forge**, so live Production `2.0.0` at `57fc8cf2` retains the bug).
+  - On **`main @ a9c6375`** (historical PR `#4`: `965cfb2`) **and deployed Development `v2.9.0`** (`2026-12-18T08:35Z`): fixed cleanly (`''` default, `jira:projectPage` context lookup via `view.getContext()`, `verifyProject()` check on propose/update, `updateProposalProject` resolver + UI edit locked automatically once any issue is created). Live browser verification of these fixes on `v2.9.0` remains `NOT TESTED`.
+- **Status:** `PARTIALLY FIXED` (fixed in `main` and present in **Development `v2.9.0`**; still present in **frozen Production `2.0.0`** at `57fc8cf2` and live browser checks on `v2.9.0` remain `NOT TESTED`).
 - **Workaround (on `2.0.0`):** Manually replace `PART` with an existing Jira project key **before** clicking `Propose Remediation Tasks`.
-- **Proposed Next Fix:** Deploy `main @ 965cfb2` to `development` to smoke-test live `GET /rest/api/3/project/{key}` + `updateProposalProject`, then upgrade Production (`read:jira-work` scope already supports `GET /rest/api/3/project/{key}`, so no new scopes are needed).
-- **Test Status:** Automated unit + resolver + React interaction tests pass on `main @ 965cfb2` (`CI Run #47` — `tests/backend/JiraIntegrationService.test.ts`, `tests/backend/RemediationService.test.ts`, `tests/frontend/interaction.test.tsx`); live Jira REST `GET /rest/api/3/project/{key}` and `updateProposalProject` remain `NOT TESTED` against a live/external Jira tenant until deployed.
+- **Proposed Next Fix:** Execute the `v2.9.0` live browser acceptance checklist in [`JUDGE_ACCEPTANCE.md`](JUDGE_ACCEPTANCE.md) and, once the Rovo deployment block (`KI-12`) clears, promote cleanly if a Production upgrade is scheduled.
+- **Test Status:** Automated unit + resolver + React interaction tests pass on `main` (`CI Run #47`) and branch `1bb0ccf`; live Jira REST `GET /rest/api/3/project/{key}` and `updateProposalProject` on `v2.9.0` are `NOT TESTED` in browser yet.
 
 ---
 
@@ -48,11 +49,11 @@ Status vocabulary used across all entries: `FIXED` · `PARTIALLY FIXED` · `OPEN
 - **Description:** Production `2.0.0` backend returns static `verifiedInSite: false` / `rovoVerifiedInSite: false`, causing the `Preview Rovo Context` banner to display `(workspace verifiedInSite: false)` even when live Rovo availability is checked dynamically by `rovo.isEnabled()`.
 - **Reproduction Steps:** Click `Preview Rovo Context` in Decision Room on `v2.0.0`.
 - **Expected Behaviour:** Separate manifest configuration (`rovoConfiguredInManifest: true`) cleanly from Jira runtime availability (`rovo.isEnabled()`), avoiding misleading static `verifiedInSite: false` copy.
-- **Actual Behaviour:** Live `v2.0.0` prints `(workspace verifiedInSite: false)`; merged **`main @ 965cfb2` (PR `#4`)** removes the placeholder and states *"Rovo availability is checked by the Jira runtime"*.
-- **Status:** `PARTIALLY FIXED` (merged to `main` via PR `#4` and passing CI; still present in undeployed/frozen Production `2.0.0` until a Forge upgrade is released).
+- **Actual Behaviour:** Live Production `v2.0.0` prints `(workspace verifiedInSite: false)`; **`main @ a9c6375` (PR `#4` `965cfb2`) and deployed Development `v2.9.0`** remove the placeholder and state *"Rovo availability is checked by the Jira runtime"*.
+- **Status:** `PARTIALLY FIXED` (fixed in `main` and present in **Development `v2.9.0`**; still present in **frozen Production `2.0.0`**; live `v2.9.0` browser preview check remains `NOT TESTED`).
 - **Workaround:** Rely on the top `Rovo: Available` badge driven by `@forge/bridge` `rovo.isEnabled()`.
-- **Proposed Next Fix:** Deploy merged `main @ 965cfb2` through `development` verification and upgrade Production cleanly.
-- **Test Status:** `RovoIntegration.test.ts`, `ResolverContract.test.ts`, and `interaction.test.tsx` pass on `main @ 965cfb2` (`CI Run #47`); live runtime text remains `NOT TESTED` until deployed.
+- **Proposed Next Fix:** Verify updated preview copy on `Development v2.9.0` and promote after unblocking `KI-12` if Production is upgraded.
+- **Test Status:** Automated `RovoIntegration.test.ts`, `ResolverContract.test.ts`, and `interaction.test.tsx` pass; live `v2.9.0` browser inspection `NOT TESTED`.
 
 ---
 
@@ -118,11 +119,11 @@ Status vocabulary used across all entries: `FIXED` · `PARTIALLY FIXED` · `OPEN
 - **Description:** `@forge/kvs` lacks cross-key pessimistic compare-and-set locks spanning external HTTP requests, and Jira Cloud's `POST /rest/api/3/search/jql` is eventually consistent immediately after `POST /rest/api/3/issue`.
 - **Reproduction Steps:** Trigger two overlapping `createRemediation` requests concurrently for the same `APPROVED` task before either completes `jiraClient.createIssue` or before Jira indexes the newly created label.
 - **Expected Behaviour:** Ideal distributed lock prevents parallel execution of the same task.
-- **Actual Behaviour:** Sequential retries reconcile cleanly via `partscope-task-<taskId>` labels, **but** true simultaneous calls racing before Jira indexing completes can create duplicate issues (subsequently detected and blocked as `CONFLICT` once indexed). Explicitly demonstrated by `RemediationService.test.ts`.
-- **Status:** `OPEN` (residual distributed systems limitation without two-phase commit).
+- **Actual Behaviour:** Sequential retries reconcile cleanly via `partscope-task-<taskId>` labels, and on branch `1bb0ccf` (`RemediationService.ts`), a fresh `remediationRepo.findById()` re-check right after JQL search before `createIssue` catches staggered overlapping completions even during JQL lag. **However**, true simultaneous calls racing before either writes KVS or Jira indexes labels can still create duplicate issues (subsequently detected as `CONFLICT` once indexed). The re-check reduces staggered duplication; it does **not** guarantee strict exactly-once behavior across simultaneous invocations.
+- **Status:** `OPEN` (residual distributed systems limitation without two-phase commit or `@forge/kvs` conditional writes).
 - **Workaround:** UI disables the confirmation button while `creatingJira === true` and reuses cached `idempotencyKey` per task batch.
 - **Proposed Next Fix:** Introduce Forge KVS entity-level lease/version token (`creationLockTimestamp`) around batch execution if Forge CAS/conditional writes become available.
-- **Test Status:** Proven transparently by `Concurrent race transparency test` in `tests/backend/RemediationService.test.ts`.
+- **Test Status:** Covered by `Concurrent race transparency test` and staggered pre-create KVS re-check test in `tests/backend/RemediationService.test.ts`.
 
 ---
 
@@ -174,8 +175,21 @@ Status vocabulary used across all entries: `FIXED` · `PARTIALLY FIXED` · `OPEN
 - **Description:** Switching away from Decision Room unmounts it; returning reloads an already-created proposal via `investigateWithRovo`, whose privacy-minimized `RovoRemediationSummary` intentionally omits full `description`, `priority`, `linkedFindingIds`, and `linkedEvidenceIds` (replacing description with `"Persisted remediation task retrieved from backend summary."`).
 - **Reproduction Steps:** Propose tasks in Decision Room, switch to Impact Explorer, switch back to Decision Room.
 - **Expected Behaviour:** Full persisted task fields remain visible if needed without weakening Rovo privacy minimization.
-- **Actual Behaviour:** `targetProjectKey`, `approvalState`, `classification`, `title`, and `jiraIssueKey`/`jiraIssueUrl` are preserved cleanly in merged `main @ 965cfb2` (PR `#4`), while verbose task fields use compact placeholder descriptions.
+- **Actual Behaviour:** `targetProjectKey`, `approvalState`, `classification`, `title`, and `jiraIssueKey`/`jiraIssueUrl` are preserved cleanly in `main @ a9c6375` (`Development v2.9.0`), while verbose task fields use compact placeholder descriptions.
 - **Status:** `OPEN`
 - **Workaround:** All task descriptions remain preserved in KVS and are used cleanly when creating Jira issues on the server.
 - **Proposed Next Fix:** Add a dedicated UI `getProposal` resolver endpoint returning full `RemediationProposal` separate from Rovo's minimized summary.
 - **Test Status:** Hydration test passes in `tests/frontend/interaction.test.tsx`.
+
+---
+
+### `KI-12` — Remote Forge Rovo Validation Block on Branch `1bb0ccf` (`Agent not allowed`)
+- **Severity:** High
+- **Area:** `manifest.yml` (`rovo:agent` `partscope-change-analyst`) & Atlassian Forge deployment validator
+- **Description:** Although `manifest.yml` is unchanged from `57fc8cf2` (`git diff 57fc8cf2..HEAD -- manifest.yml` is empty), passed `forge lint -e development`, and deployed `v2.9.0` at `2026-12-18T08:35:32.308Z`, subsequent `forge deploy -e development` attempts on branch `1bb0ccf` failed remotely with `MANIFEST_INVALID_RULE / Agent not allowed` for `"agents": ["partscope-change-analyst"]`.
+- **Reproduction Steps:** Run `forge deploy -e development` on branch `quality/codegeist-winner-readiness` (`1bb0ccf`).
+- **Expected Behaviour:** Unchanged valid manifest with read-only `GET` actions passes `Validating manifest`.
+- **Actual Behaviour:** Rejected remotely (`requestId: 260cb95887d1472eac55e36dd6405a13` at `Validating manifest` and immediate `--verbose` retry `afeaa3e02ff54ba8addd469b3f498d4a` inside `appPreDeploymentCheck`). Live `development` stays on `v2.9.0`.
+- **Status:** `BLOCKED` (remote Atlassian platform check; do not bypass with `--no-verify` or repeatedly rewrite prompts).
+- **Workaround:** Escalate to Atlassian Developer Support referencing both Request IDs (`260cb95887d1472eac55e36dd6405a13`, `afeaa3e02ff54ba8addd469b3f498d4a`), app ID `ari:cloud:ecosystem::app/7b1ea5cb-2111-4071-9d7e-95794268dd2d`, and agent key `partscope-change-analyst`.
+- **Test Status:** Local `forge lint -e development` returns `No issues found.`; deploy `BLOCKED` (`FAILED` at `2026-12-18T10:07:47.237Z`).
