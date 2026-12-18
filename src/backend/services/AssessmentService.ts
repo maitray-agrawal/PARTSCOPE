@@ -376,6 +376,60 @@ export class AssessmentService {
     };
   }
 
+  public async computeDemoAssessmentReadOnly(
+    oldComponentCode: string,
+    proposedComponentCode: string,
+    canonicalChangeId: string
+  ): Promise<Assessment> {
+    const resolved = await this.componentService.resolveChangeComponents(
+      oldComponentCode,
+      proposedComponentCode
+    );
+    const traversal = this.impactEngine.traverse(
+      resolved.dataset,
+      resolved.oldComponent.id
+    );
+    const evaluated = this.evidenceService.evaluate(
+      traversal.findings,
+      resolved.dataset.evidence
+    );
+    const summaryCounts = computeSummaryCounts(
+      evaluated.findings,
+      evaluated.evidence
+    );
+    const impactSummary = buildImpactSummaryReport({
+      findings: evaluated.findings,
+      evidence: evaluated.evidence,
+      summaryCounts,
+      mode: 'DEMO',
+    });
+    const combinedWarnings = [
+      ...new Set([...traversal.warnings, ...evaluated.warnings]),
+    ].sort();
+
+    return {
+      id: `ASM-ON-DEMAND-${canonicalChangeId}`,
+      changeId: canonicalChangeId,
+      mode: 'DEMO',
+      rootComponentId: resolved.oldComponent.id,
+      analyzedAt: new Date().toISOString(),
+      findings: evaluated.findings,
+      evidence: evaluated.evidence,
+      summaryCounts,
+      impactSummary,
+      approvalStatus: 'PENDING',
+      createdJiraIssueKeys: [],
+      warnings: [
+        'Computed on request from the bundled canonical DEMO dataset (not saved to workspace storage). Open PARTSCOPE in Jira to save an assessment or scan a live Jira project.',
+        ...combinedWarnings,
+      ],
+    };
+  }
+
+  public summarizeEvidenceRecords(evidence: readonly Evidence[]) {
+    return this.evidenceService.summarizeGaps(evidence);
+  }
+
   public async saveAssessment(assessment: Assessment): Promise<void> {
     await this.assessmentRepo.save(compactAssessmentForKvs(assessment));
   }

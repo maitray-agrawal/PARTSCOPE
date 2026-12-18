@@ -162,8 +162,64 @@ function normalizeCompactIdentifier(value: string): string {
   return value.trim().toUpperCase().replace(/[^A-Z0-9]+/g, '');
 }
 
+interface CanonicalDemoAliasMatch {
+  canonicalChangeId: string;
+  oldComponentCode: string;
+  proposedComponentCode: string;
+}
+
+const THIRD_ROVO_STARTER_COMPACT = normalizeCompactIdentifier(
+  'Which findings are POTENTIAL or UNKNOWN and need engineering validation?'
+);
+
 /**
- * Read-only Rovo contextual investigation service over persisted PARTSCOPE records.
+ * Matches only canonical bundled DEMO dataset identifiers or the static manifest.yml
+ * conversation starters. Unanalyzed LIVE project keys or arbitrary unknown IDs never
+ * match here so they continue to return clean NOT_FOUND guidance.
+ */
+function matchCanonicalDemoColdStart(query: string): CanonicalDemoAliasMatch | null {
+  const trimmed = query.trim();
+  if (!trimmed) return null;
+
+  const compact = normalizeCompactIdentifier(trimmed);
+
+  // Explicit P-204 -> P-204B aliases and canonical starter prompts from manifest.yml
+  if (
+    compact === 'ECP204P204B' ||
+    compact === 'P204' ||
+    compact === 'COMPP204' ||
+    compact === 'SCN20260419' ||
+    compact === 'PCN2026204BNEW' ||
+    compact === THIRD_ROVO_STARTER_COMPACT ||
+    /\bEC-?P-?204-?P-?204B\b/i.test(trimmed) ||
+    /\bP-?204\b/i.test(trimmed)
+  ) {
+    return {
+      canonicalChangeId: 'EC-P-204-P-204B',
+      oldComponentCode: 'P-204',
+      proposedComponentCode: 'P-204B',
+    };
+  }
+
+  if (
+    compact === 'ECP999P999B' ||
+    compact === 'P999' ||
+    compact === 'COMPP999' ||
+    compact === 'PCN2026999BNEW'
+  ) {
+    return {
+      canonicalChangeId: 'EC-P-999-P-999B',
+      oldComponentCode: 'P-999',
+      proposedComponentCode: 'P-999B',
+    };
+  }
+
+  return null;
+}
+
+/**
+ * Read-only Rovo contextual investigation service over persisted PARTSCOPE records
+ * (with strict read-only in-memory DEMO computation on cold start for canonical starters).
  * Never alters graph reachability, upgrades uncertainty labels, invents evidence,
  * exposes reviewer account identifiers, writes storage, or authorizes Jira issue creation.
  */
@@ -174,7 +230,10 @@ export class RovoIntegrationService {
     private readonly changeService?: ChangeService
   ) {}
 
-  private async resolveAnalyzedAssessment(queryRaw: string): Promise<Assessment> {
+  private async resolveAnalyzedAssessment(queryRaw: string): Promise<{
+    assessment: Assessment;
+    computedOnDemand: boolean;
+  }> {
     const query = typeof queryRaw === 'string' ? queryRaw.trim() : '';
     if (!query || query.length > 128) {
       throw new PartscopeError('VALIDATION_ERROR', 'Valid changeId is required.');
@@ -182,18 +241,10 @@ export class RovoIntegrationService {
 
     const direct = await this.assessmentService.findAssessmentOptional(query);
     if (direct) {
-      return direct;
+      return { assessment: direct, computedOnDemand: false };
     }
 
-    if (!this.changeService) {
-      throw new PartscopeError(
-        'NOT_FOUND',
-        `No analysis yet — open PARTSCOPE and run the DEMO analysis or scan a Jira project first.`,
-        { status: 'NO_ANALYSIS_YET', requestedChangeId: query }
-      );
-    }
-
-    const allChanges = await this.changeService.listChanges();
+    const allChanges = this.changeService ? await this.changeService.listChanges() : [];
     const compactQuery = normalizeCompactIdentifier(query);
     const upperQuery = query.toUpperCase();
 
@@ -215,7 +266,7 @@ export class RovoIntegrationService {
       const resolved = await findMatchedWithAssessments(idAliasCandidates);
       const analyzed = resolved.filter((r) => Boolean(r.assessment));
       if (analyzed.length === 1 && analyzed[0].assessment) {
-        return analyzed[0].assessment;
+        return { assessment: analyzed[0].assessment, computedOnDemand: false };
       }
       if (analyzed.length > 1) {
         throw new PartscopeError(
@@ -244,7 +295,7 @@ export class RovoIntegrationService {
       const resolved = await findMatchedWithAssessments(refOrPartCandidates);
       const analyzed = resolved.filter((r) => Boolean(r.assessment));
       if (analyzed.length === 1 && analyzed[0].assessment) {
-        return analyzed[0].assessment;
+        return { assessment: analyzed[0].assessment, computedOnDemand: false };
       }
       if (analyzed.length > 1) {
         throw new PartscopeError(
@@ -257,6 +308,18 @@ export class RovoIntegrationService {
       }
     }
 
+    // Tier 3 (Cold-Start DEMO): If no saved assessment exists and request matches bundled
+    // canonical DEMO identifiers / manifest conversation starters, compute read-only in memory.
+    const demoColdMatch = matchCanonicalDemoColdStart(query);
+    if (demoColdMatch) {
+      const assessment = await this.assessmentService.computeDemoAssessmentReadOnly(
+        demoColdMatch.oldComponentCode,
+        demoColdMatch.proposedComponentCode,
+        demoColdMatch.canonicalChangeId
+      );
+      return { assessment, computedOnDemand: true };
+    }
+
     const availablePairs = await findMatchedWithAssessments(allChanges.slice(0, 10));
     const availableAnalyzedIds = availablePairs
       .filter((p) => Boolean(p.assessment))
@@ -265,7 +328,7 @@ export class RovoIntegrationService {
     throw new PartscopeError(
       'NOT_FOUND',
       availableAnalyzedIds.length > 0
-        ? `No analysis yet for "${query}" — open PARTSCOPE and run the DEMO analysis or scan a Jira project first. Available analyzed changes: ${availableAnalyzedIds.join(', ')}.`
+        ? `No analysis yet for "${query}" — open PARTSCOPE and scan a Jira project or run the DEMO analysis first. Available analyzed changes: ${availableAnalyzedIds.join(', ')}.`
         : 'No analysis yet — open PARTSCOPE and run the DEMO analysis or scan a Jira project first.',
       {
         status: 'NO_ANALYSIS_YET',
@@ -278,31 +341,43 @@ export class RovoIntegrationService {
   public async getAssessmentContext(
     changeId: string
   ): Promise<RovoContextInvestigation> {
-    const assessment = await this.resolveAnalyzedAssessment(changeId);
-    const proposal = await this.remediationService.getLatestProposal(assessment.changeId);
+    const resolved = await this.resolveAnalyzedAssessment(changeId);
+    const proposal = resolved.computedOnDemand
+      ? undefined
+      : await this.remediationService.getLatestProposal(resolved.assessment.changeId);
 
-    return this.buildInvestigation(assessment, proposal);
+    return this.buildInvestigation(
+      resolved.assessment,
+      proposal,
+      resolved.computedOnDemand
+    );
   }
 
   public async getEvidenceContext(
     changeId: string,
     evidenceId?: string
   ): Promise<RovoEvidenceActionResponse> {
-    const resolvedAssessment = await this.resolveAnalyzedAssessment(changeId);
+    const resolved = await this.resolveAnalyzedAssessment(changeId);
+    const resolvedAssessment = resolved.assessment;
     const mode: AnalysisDataMode = resolvedAssessment.mode ?? 'DEMO';
-    const result = await this.assessmentService.getEvidence(
-      resolvedAssessment.changeId,
-      evidenceId ? [evidenceId] : undefined
-    );
+    const matchingEvidence = evidenceId
+      ? resolvedAssessment.evidence.filter((ev) => ev.id === evidenceId)
+      : resolvedAssessment.evidence;
+    const gapSummary = this.assessmentService.summarizeEvidenceRecords(matchingEvidence);
 
     const warnings: string[] = [];
-    if (evidenceId && result.evidence.length === 0) {
+    if (resolved.computedOnDemand) {
       warnings.push(
-        `Evidence ID "${evidenceId}" was not found in persisted assessment evidence for change "${result.changeId}".`
+        'Computed on request from the bundled canonical DEMO dataset (not saved to workspace storage). Open PARTSCOPE in Jira to save an assessment or scan a live Jira project.'
+      );
+    }
+    if (evidenceId && matchingEvidence.length === 0) {
+      warnings.push(
+        `Evidence ID "${evidenceId}" was not found in assessment evidence for change "${resolvedAssessment.changeId}".`
       );
     }
 
-    const sortedEvidence = [...result.evidence].sort((a, b) => {
+    const sortedEvidence = [...matchingEvidence].sort((a, b) => {
       const rankDiff = EVIDENCE_SEVERITY_RANK[b.status] - EVIDENCE_SEVERITY_RANK[a.status];
       return rankDiff !== 0 ? rankDiff : a.id.localeCompare(b.id);
     });
@@ -313,6 +388,9 @@ export class RovoIntegrationService {
       ? sortedEvidence.length
       : Math.max(sortedEvidence.length, totalSummaryEvidence);
     const modeLabel = formatModeLabel(mode, resolvedAssessment.projectKey);
+    const originPrefix = resolved.computedOnDemand
+      ? `${modeLabel} [computed on request, not saved]`
+      : modeLabel;
 
     const buildBoundedEvidence = (limit: number): RovoEvidenceActionResponse => {
       const bounded = sortedEvidence.slice(0, limit);
@@ -320,19 +398,19 @@ export class RovoIntegrationService {
       const truncationNotice = isTruncated
         ? `Showing top ${bounded.length} of ${totalAvailableCount} evidence records ordered by gap severity (CONFLICTING > MISSING > OUTDATED > CURRENT) to remain safely within Forge payload limits.`
         : undefined;
-      const summary = `${modeLabel} Change ${result.changeId}: ${result.evidence.length} matching evidence record(s) (${result.gapSummary.conflicting} CONFLICTING, ${result.gapSummary.missing} MISSING, ${result.gapSummary.outdated} OUTDATED, ${result.gapSummary.current} CURRENT).`;
+      const summary = `${originPrefix} Change ${resolvedAssessment.changeId}: ${matchingEvidence.length} matching evidence record(s) (${gapSummary.conflicting} CONFLICTING, ${gapSummary.missing} MISSING, ${gapSummary.outdated} OUTDATED, ${gapSummary.current} CURRENT).`;
 
       return {
-        changeId: result.changeId,
+        changeId: resolvedAssessment.changeId,
         mode,
         ...(resolvedAssessment.projectKey
           ? { projectKey: resolvedAssessment.projectKey }
           : {}),
         summary,
         requestedEvidenceId: evidenceId ?? null,
-        evidenceFound: result.evidence.length > 0,
+        evidenceFound: matchingEvidence.length > 0,
         evidence: bounded,
-        gapSummary: result.gapSummary,
+        gapSummary,
         truncated: isTruncated,
         totalAvailableCount,
         ...(truncationNotice ? { truncationNotice } : {}),
@@ -353,11 +431,12 @@ export class RovoIntegrationService {
   public async getRemediationContext(
     changeId: string
   ): Promise<RovoRemediationActionResponse> {
-    const resolvedAssessment = await this.resolveAnalyzedAssessment(changeId);
+    const resolved = await this.resolveAnalyzedAssessment(changeId);
+    const resolvedAssessment = resolved.assessment;
     const mode: AnalysisDataMode = resolvedAssessment.mode ?? 'DEMO';
-    const proposal = await this.remediationService.getLatestProposal(
-      resolvedAssessment.changeId
-    );
+    const proposal = resolved.computedOnDemand
+      ? undefined
+      : await this.remediationService.getLatestProposal(resolvedAssessment.changeId);
     const rawSummary = toRovoRemediationSummary(proposal);
     const remediationSummary =
       rawSummary && rawSummary.tasks.length > ROVO_MAX_BOUND_ITEMS
@@ -370,7 +449,9 @@ export class RovoIntegrationService {
     const modeLabel = formatModeLabel(mode, resolvedAssessment.projectKey);
     const summary = remediationSummary
       ? `${modeLabel} Change ${resolvedAssessment.changeId}: remediation proposal ${remediationSummary.proposalId} (${remediationSummary.status}, ${remediationSummary.taskCount} task(s), ${remediationSummary.createdJiraIssueKeys.length} Jira issue(s) created).`
-      : `${modeLabel} Change ${resolvedAssessment.changeId}: impact analysis exists, no remediation proposal created yet.`;
+      : resolved.computedOnDemand
+        ? `${modeLabel} [computed on request, not saved] Change ${resolvedAssessment.changeId}: impact analysis computed in memory (${resolvedAssessment.summaryCounts.totalFindings} findings, ${resolvedAssessment.summaryCounts.evidenceGapCount} evidence gaps); no remediation proposal saved yet. Open PARTSCOPE in Jira to propose or approve remediation tasks.`
+        : `${modeLabel} Change ${resolvedAssessment.changeId}: impact analysis exists, no remediation proposal created yet.`;
 
     return {
       changeId: resolvedAssessment.changeId,
@@ -386,7 +467,8 @@ export class RovoIntegrationService {
 
   private buildInvestigation(
     assessment: Assessment,
-    proposal: RemediationProposal | undefined
+    proposal: RemediationProposal | undefined,
+    computedOnDemand = false
   ): RovoContextInvestigation {
     const { byClassification } = assessment.summaryCounts;
     const mode: AnalysisDataMode = assessment.mode ?? 'DEMO';
@@ -425,8 +507,11 @@ export class RovoIntegrationService {
       )
     );
     const modeLabel = formatModeLabel(mode, assessment.projectKey);
+    const originPrefix = computedOnDemand
+      ? `${modeLabel} [computed on request, not saved]`
+      : modeLabel;
     const summary = [
-      `${modeLabel} Change ${assessment.changeId}: ${assessment.summaryCounts.totalFindings} affected downstream record(s)`,
+      `${originPrefix} Change ${assessment.changeId}: ${assessment.summaryCounts.totalFindings} affected downstream record(s)`,
       `(${impactSummary.vehicleVariantsAffected} vehicle variant(s), ${impactSummary.componentsAffected} component(s),`,
       `${impactSummary.specificationsAndValidationAffected} spec/validation procedure(s), ${impactSummary.qualityInvestigationsAffected} quality investigation(s));`,
       `classifications: ${byClassification.CONFIRMED} CONFIRMED, ${byClassification.POTENTIAL} POTENTIAL, ${byClassification.UNKNOWN} UNKNOWN;`,

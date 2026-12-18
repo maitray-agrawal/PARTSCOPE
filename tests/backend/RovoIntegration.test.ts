@@ -534,42 +534,123 @@ describe('Rovo Read-Only Integration & Privacy', () => {
     expect(writeCalled).toBe(false);
   });
 
-  it('F-01: resolves EC-P204-P204B starter aliases, fails clearly on ambiguity, and returns helpful no-analysis errors across all 3 actions with zero writes', async () => {
+  it('F-01 & Task-3: answers canonical DEMO cold-start starters read-only with zero writes/Jira calls, resolves aliases, fails clearly on ambiguity, and guides unanalyzed LIVE/unknown IDs', async () => {
     const emptyStorage = new InMemoryStorageAdapter();
     let setCalls = 0;
+    let deleteCalls = 0;
+    let transactCalls = 0;
+    let jiraCalls = 0;
     const trackingStorage: StorageAdapter = {
       get: emptyStorage.get.bind(emptyStorage),
       set: async (k, v) => {
         setCalls += 1;
         return emptyStorage.set(k, v);
       },
-      delete: emptyStorage.delete.bind(emptyStorage),
+      delete: async (k) => {
+        deleteCalls += 1;
+        return emptyStorage.delete(k);
+      },
       queryPrefix: emptyStorage.queryPrefix.bind(emptyStorage),
-      transact: emptyStorage.transact.bind(emptyStorage),
+      transact: async (ops) => {
+        transactCalls += 1;
+        return emptyStorage.transact(ops);
+      },
+    };
+    const trackedNoJira: JiraClient = {
+      createIssue: async () => {
+        jiraCalls += 1;
+        throw new Error('Must not call Jira during cold start');
+      },
+      findIssuesByLabel: async () => {
+        jiraCalls += 1;
+        return [];
+      },
+      verifyProject: async () => {
+        jiraCalls += 1;
+        throw new Error('Must not call Jira verifyProject during cold start');
+      },
+      listProjects: async () => {
+        jiraCalls += 1;
+        return [];
+      },
+      fetchProjectIssuesPaginated: async () => {
+        jiraCalls += 1;
+        throw new Error('Must not scan Jira during cold start');
+      },
     };
 
-    const emptyContainer = createPartscopeContainer(trackingStorage, unusedJira);
+    const emptyContainer = createPartscopeContainer(trackingStorage, trackedNoJira);
     const emptyRovo = createRovoActionHandler(emptyContainer.rovoService);
 
-    for (const actionKey of [
-      'get-assessment-context',
-      'get-evidence-details',
-      'get-remediation-summary',
-    ] as const) {
-      const res = (await emptyRovo(
-        { inputs: { changeId: 'EC-P204-P204B' } },
-        { actionKey }
-      )) as ApiResponse<unknown>;
-      expect(res.ok).toBe(false);
-      expect(res.error?.code).toBe('NOT_FOUND');
-      expect(res.error?.message).toContain(
-        'No analysis yet — open PARTSCOPE and run the DEMO analysis or scan a Jira project first.'
-      );
-      expect(res.error?.message).not.toMatch(/analyzeChange|registerChange/i);
+    // 1. Cold start with NO saved assessment on every manifest.yml starter text & alias
+    const manifestStarters = [
+      'Summarize affected vehicle variants and specs for change EC-P204-P204B.',
+      'What evidence gaps or conflicts exist for P-204?',
+      'Which findings are POTENTIAL or UNKNOWN and need engineering validation?',
+      'EC-P204-P204B',
+      'P-204',
+    ];
+    for (const starterQuery of manifestStarters) {
+      const ctx = (await emptyRovo(
+        { inputs: { changeId: starterQuery } },
+        { actionKey: 'get-assessment-context' }
+      )) as ApiResponse<RovoContextInvestigation>;
+      expect(ctx.ok).toBe(true);
+      expect(ctx.data?.mode).toBe('DEMO');
+      expect(ctx.data?.changeId).toBe('EC-P-204-P-204B');
+      expect(ctx.data?.summary).toContain('computed on request, not saved');
+      expect(
+        ctx.data?.assessmentWarnings.some((w) => w.includes('not saved to workspace storage'))
+      ).toBe(true);
+      expect(ctx.data?.allFindings).toHaveLength(8);
+      expect(ctx.data?.needsHumanReviewFirst.length).toBeGreaterThan(0);
+
+      const ev = (await emptyRovo(
+        { inputs: { changeId: starterQuery } },
+        { actionKey: 'get-evidence-details' }
+      )) as ApiResponse<RovoEvidenceActionResponse>;
+      expect(ev.ok).toBe(true);
+      expect(ev.data?.mode).toBe('DEMO');
+      expect(ev.data?.summary).toContain('computed on request, not saved');
+      expect(ev.data?.evidence.length).toBeGreaterThanOrEqual(4);
+
+      const rem = (await emptyRovo(
+        { inputs: { changeId: starterQuery } },
+        { actionKey: 'get-remediation-summary' }
+      )) as ApiResponse<RovoRemediationActionResponse>;
+      expect(rem.ok).toBe(true);
+      expect(rem.data?.mode).toBe('DEMO');
+      expect(rem.data?.remediationSummary).toBeNull();
+      expect(rem.data?.summary).toContain('computed on request, not saved');
     }
     expect(setCalls).toBe(0);
+    expect(deleteCalls).toBe(0);
+    expect(transactCalls).toBe(0);
+    expect(jiraCalls).toBe(0);
 
-    // Register & analyze P-204 -> P-204B (creates canonical EC-P-204-P-204B)
+    // 2. Unanalyzed LIVE project keys & unknown IDs still return clean NOT_FOUND guidance across all 3 actions
+    for (const unanalyzedQuery of ['PSQA', 'EC-LIVE-PSQA-PSQA-1', 'EC-NON-EXISTENT']) {
+      for (const actionKey of [
+        'get-assessment-context',
+        'get-evidence-details',
+        'get-remediation-summary',
+      ] as const) {
+        const res = (await emptyRovo(
+          { inputs: { changeId: unanalyzedQuery } },
+          { actionKey }
+        )) as ApiResponse<unknown>;
+        expect(res.ok).toBe(false);
+        expect(res.error?.code).toBe('NOT_FOUND');
+        expect(res.error?.message).toContain(
+          'No analysis yet — open PARTSCOPE and run the DEMO analysis or scan a Jira project first.'
+        );
+        expect(res.error?.message).not.toMatch(/analyzeChange|registerChange/i);
+      }
+    }
+    expect(setCalls).toBe(0);
+    expect(jiraCalls).toBe(0);
+
+    // 3. Register & analyze P-204 -> P-204B (creates canonical EC-P-204-P-204B)
     const demoChange = await emptyContainer.changeService.registerChange({
       changeReference: 'PCN-2026-204B-NEW',
       supplier: 'Kestrel Connect Systems',
@@ -582,7 +663,7 @@ describe('Rovo Read-Only Integration & Privacy', () => {
 
     const setsAfterSetup = setCalls;
 
-    // Both EC-P204-P204B (manifest starter) and P-204 must resolve across all 3 actions
+    // Saved record takes precedence cleanly over cold-start across all 3 actions
     for (const query of ['EC-P204-P204B', 'P-204']) {
       const ctx = (await emptyRovo(
         { inputs: { changeId: query } },
@@ -590,6 +671,7 @@ describe('Rovo Read-Only Integration & Privacy', () => {
       )) as ApiResponse<RovoContextInvestigation>;
       expect(ctx.ok).toBe(true);
       expect(ctx.data?.changeId).toBe('EC-P-204-P-204B');
+      expect(ctx.data?.summary).not.toContain('computed on request');
 
       const ev = (await emptyRovo(
         { inputs: { changeId: query } },
@@ -606,7 +688,7 @@ describe('Rovo Read-Only Integration & Privacy', () => {
       expect(rem.data?.changeId).toBe('EC-P-204-P-204B');
     }
 
-    // Adding a second analyzed P-204 -> P-204B change makes "P-204" ambiguous -> CONFLICT
+    // 4. Adding a second analyzed P-204 -> P-204B change makes "P-204" ambiguous -> CONFLICT (no silent cold start)
     const secondChange = await emptyContainer.changeService.registerChange({
       changeReference: 'PCN-2026-204B-SECOND',
       supplier: 'Kestrel Connect Systems',
