@@ -185,8 +185,10 @@ export interface ChangeRegistrationFormProps {
   projectsError?: ApiError | null;
   onReloadProjects?: () => void;
   scanResult?: ScanLiveProjectResponse | null;
+  scanResultsByProject?: Record<string, ScanLiveProjectResponse>;
   scanningProject?: boolean;
   scanError?: ApiError | null;
+  onSelectProjectKey?: (projectKey: string) => void;
   onScanProject?: (req: ScanLiveProjectRequest) => Promise<void> | void;
   initialValues?: ChangeRegistrationValues;
   initialErrors?: ChangeRegistrationErrors;
@@ -210,8 +212,10 @@ export function ChangeRegistrationForm({
   projectsError = null,
   onReloadProjects,
   scanResult = null,
+  scanResultsByProject = {},
   scanningProject = false,
   scanError = null,
+  onSelectProjectKey,
   onScanProject,
   initialValues = EMPTY_REGISTRATION_VALUES,
   initialErrors = {},
@@ -238,8 +242,9 @@ export function ChangeRegistrationForm({
   const [maxDepth, setMaxDepth] = useState<number>(DEFAULT_LIVE_MAX_DEPTH);
   const [partNumberPattern, setPartNumberPattern] = useState<string>('');
   const [candidateFilter, setCandidateFilter] = useState<string>('');
-  const [localScanResult, setLocalScanResult] =
-    useState<ScanLiveProjectResponse | null>(scanResult);
+  const [localScanResultsByProject, setLocalScanResultsByProject] = useState<
+    Record<string, ScanLiveProjectResponse>
+  >({});
   const [localScanning, setLocalScanning] = useState<boolean>(false);
   const [localScanError, setLocalScanError] = useState<ApiError | null>(null);
 
@@ -255,8 +260,11 @@ export function ChangeRegistrationForm({
   }, []);
 
   useEffect(() => {
-    if (scanResult !== undefined) {
-      setLocalScanResult(scanResult);
+    if (scanResult?.project.key) {
+      setLocalScanResultsByProject((prev) => ({
+        ...prev,
+        [scanResult.project.key]: scanResult,
+      }));
     }
   }, [scanResult]);
 
@@ -273,11 +281,47 @@ export function ChangeRegistrationForm({
     }
   }, [dataMode, hostProjectKey, projects, values.projectKey]);
 
-  const effectiveScan = scanResult ?? localScanResult;
+  const normalizedActiveProjectKey = (values.projectKey ?? '').trim().toUpperCase();
+  const matchedExternalScan =
+    (normalizedActiveProjectKey
+      ? scanResultsByProject[normalizedActiveProjectKey]
+      : undefined) ??
+    (scanResult && scanResult.project.key.toUpperCase() === normalizedActiveProjectKey
+      ? scanResult
+      : null);
+  const matchedLocalScan =
+    normalizedActiveProjectKey
+      ? localScanResultsByProject[normalizedActiveProjectKey] ?? null
+      : null;
+
+  const effectiveScan = matchedExternalScan ?? matchedLocalScan;
   const effectiveScanning = scanningProject || localScanning;
   const effectiveScanError = scanError ?? localScanError;
 
   const updateField = (field: keyof ChangeRegistrationValues, next: string) => {
+    if (field === 'projectKey' && dataMode === 'LIVE') {
+      const nextProjUpper = next.trim().toUpperCase();
+      const prevProjUpper = (values.projectKey ?? '').trim().toUpperCase();
+      if (nextProjUpper !== prevProjUpper) {
+        onSelectProjectKey?.(nextProjUpper);
+        setLocalScanError(null);
+        setCandidateFilter('');
+        setRegisteredChange(null);
+        setAnalysisResult(null);
+        setValues((prev) => ({
+          ...prev,
+          projectKey: next,
+          oldComponentId: '',
+        }));
+        setFieldErrors((prev) => ({
+          ...prev,
+          projectKey: undefined,
+          oldComponentId: undefined,
+        }));
+        return;
+      }
+    }
+
     const nextValues = { ...values, [field]: next };
     setValues(nextValues);
     if (
@@ -329,7 +373,6 @@ export function ChangeRegistrationForm({
       const res = await service.scanLiveProject(req);
       if (!mountedRef.current) return;
       if (!res.ok || !res.data) {
-        setLocalScanResult(null);
         setLocalScanError(
           res.error ?? {
             code: 'JIRA_API_ERROR',
@@ -338,10 +381,13 @@ export function ChangeRegistrationForm({
         );
         return;
       }
-      setLocalScanResult(res.data);
+      const scanned = res.data;
+      setLocalScanResultsByProject((prev) => ({
+        ...prev,
+        [scanned.project.key]: scanned,
+      }));
     } catch (err: unknown) {
       if (!mountedRef.current) return;
-      setLocalScanResult(null);
       setLocalScanError({
         code: 'INTERNAL_ERROR',
         message:
@@ -713,17 +759,34 @@ export function ChangeRegistrationForm({
                 />
               ) : (
                 <>
+                  {effectiveScan.truncated && (
+                    <div
+                      className="ps-alert-banner"
+                      role="status"
+                      style={{ marginBottom: '10px' }}
+                    >
+                      <strong>Partial Jira scan:</strong> Only the most recent{' '}
+                      {effectiveScan.issueCount} issues in {effectiveScan.project.key}{' '}
+                      were scanned due to project size bounds. Verify older or unlinked items directly in Jira.
+                    </div>
+                  )}
+
                   <div className="ps-success-banner" role="status">
                     <strong>
                       Scanned {effectiveScan.project.key} ({effectiveScan.project.name}):
                     </strong>{' '}
                     {effectiveScan.issueCount} issue(s) · {effectiveScan.candidates.length}{' '}
                     selectable part/issue candidate(s) · {effectiveScan.dependencyCount}{' '}
-                    detected link(s){effectiveScan.truncated ? ' (capped)' : ''}.
+                    detected link(s){effectiveScan.truncated ? ' (partial scan)' : ''}.
                     {effectiveScan.warnings.length > 0 && (
-                      <div className="ps-field__hint" style={{ marginTop: '4px' }}>
-                        {effectiveScan.warnings[0]}
-                      </div>
+                      <ul
+                        className="ps-alert-banner__list"
+                        style={{ marginTop: '6px', marginBottom: 0 }}
+                      >
+                        {effectiveScan.warnings.map((warning) => (
+                          <li key={warning}>{warning}</li>
+                        ))}
+                      </ul>
                     )}
                   </div>
 

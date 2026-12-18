@@ -32,7 +32,7 @@ export function EngineeringCockpit({
   changes,
   assessmentsByChangeId,
   selectedChangeId,
-  dataMode = 'LIVE',
+  dataMode = 'DEMO',
   loading,
   error,
   actionError = null,
@@ -43,7 +43,9 @@ export function EngineeringCockpit({
   onOpenImpact,
   onRetry,
 }: EngineeringCockpitProps) {
-  const metrics = computeCockpitMetrics(changes, assessmentsByChangeId);
+  const modeChanges = changes.filter((c) => (c.mode ?? 'DEMO') === dataMode);
+  const otherModeCount = changes.length - modeChanges.length;
+  const metrics = computeCockpitMetrics(modeChanges, assessmentsByChangeId);
 
   return (
     <section aria-label="Engineering Cockpit">
@@ -86,21 +88,27 @@ export function EngineeringCockpit({
         </div>
       )}
 
-      {!loading && !error && changes.length === 0 && (
+      {!loading && !error && modeChanges.length === 0 && (
         <StateBlock
           kind="empty"
           title="No engineering changes registered"
-          message={
+          message={`${
             dataMode === 'LIVE'
               ? 'Select a Jira project and choose a changed part or issue to run live dependency analysis, or switch to DEMO to explore seeded scenarios.'
               : 'Register a seeded synthetic change (for example P-204 to P-204B) to inspect impact analysis.'
-          }
+          }${
+            otherModeCount > 0
+              ? ` (${otherModeCount} change(s) exist in ${
+                  dataMode === 'LIVE' ? 'DEMO (Seeded Data)' : 'LIVE Jira Project'
+                } mode.)`
+              : ''
+          }`}
           actionLabel="Register change"
           onAction={onRegisterChange}
         />
       )}
 
-      {!loading && !error && changes.length > 0 && (
+      {!loading && !error && modeChanges.length > 0 && (
         <>
           <div className="ps-kpi-grid" role="region" aria-label="Cockpit summary metrics">
             <article className="ps-kpi-card">
@@ -154,7 +162,7 @@ export function EngineeringCockpit({
                 </tr>
               </thead>
               <tbody>
-                {changes.map((change) => {
+                {modeChanges.map((change) => {
                   const assessment = assessmentsByChangeId[change.id];
                   const counts = assessment
                     ? deriveSummaryCounts(assessment)

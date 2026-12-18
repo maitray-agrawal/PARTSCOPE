@@ -357,7 +357,7 @@ describe('[ui-interaction] PARTSCOPE React Screens, Accessibility & Backend Cont
     await waitFor(() => {
       expect(screen.getByText('Rovo: Available')).toBeInTheDocument();
       expect(
-        screen.getByText('ROVO AGENT CONFIGURED · READ-ONLY ACTIONS')
+        screen.getByText('READ-ONLY ASSISTANT · NO WRITES')
       ).toBeInTheDocument();
     });
     expect(screen.queryByText(/Verified in site: NO/i)).not.toBeInTheDocument();

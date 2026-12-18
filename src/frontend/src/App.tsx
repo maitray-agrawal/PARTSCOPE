@@ -115,7 +115,10 @@ export function App({
   const [hostProjectKey, setHostProjectKey] = useState<string | null>(null);
   const [loadingProjects, setLoadingProjects] = useState<boolean>(false);
   const [projectsError, setProjectsError] = useState<ApiError | null>(null);
-  const [scanResult, setScanResult] = useState<ScanLiveProjectResponse | null>(
+  const [scanResultsByProject, setScanResultsByProject] = useState<
+    Record<string, ScanLiveProjectResponse>
+  >({});
+  const [activeLiveProjectKey, setActiveLiveProjectKey] = useState<string | null>(
     null
   );
   const [scanningProject, setScanningProject] = useState<boolean>(false);
@@ -137,6 +140,7 @@ export function App({
 
   const navigate = useCallback((screen: ScreenId) => {
     setActiveScreen(screen);
+    setActionError(null);
     if (screen !== 'evidence') {
       setEvidenceSearchPreset('');
     }
@@ -144,6 +148,23 @@ export function App({
       window.location.hash = screen;
     }
   }, []);
+
+  const handleChangeDataMode = useCallback(
+    (nextMode: AnalysisDataMode) => {
+      setDataMode(nextMode);
+      setActionError(null);
+      setSelectedChangeId((prev) => {
+        const current = changes.find((c) => c.id === prev);
+        if (current && (current.mode ?? 'DEMO') === nextMode) {
+          return prev;
+        }
+        return (
+          changes.find((c) => (c.mode ?? 'DEMO') === nextMode)?.id ?? null
+        );
+      });
+    },
+    [changes]
+  );
 
   const loadProjects = useCallback(async () => {
     const seq = ++projectsReqSeqRef.current;
@@ -182,6 +203,8 @@ export function App({
 
   const handleScanProject = useCallback(
     async (req: ScanLiveProjectRequest) => {
+      const normalizedKey = req.projectKey.trim().toUpperCase();
+      setActiveLiveProjectKey(normalizedKey || null);
       const seq = ++scanReqSeqRef.current;
       setScanningProject(true);
       setScanError(null);
@@ -189,7 +212,6 @@ export function App({
         const res = await service.scanLiveProject(req);
         if (!mountedRef.current || scanReqSeqRef.current !== seq) return;
         if (!res.ok || !res.data) {
-          setScanResult(null);
           setScanError(
             res.error ?? {
               code: 'JIRA_API_ERROR',
@@ -198,10 +220,14 @@ export function App({
           );
           return;
         }
-        setScanResult(res.data);
+        const scannedData = res.data;
+        setActiveLiveProjectKey(scannedData.project.key);
+        setScanResultsByProject((prev) => ({
+          ...prev,
+          [scannedData.project.key]: scannedData,
+        }));
       } catch (err: unknown) {
         if (!mountedRef.current || scanReqSeqRef.current !== seq) return;
-        setScanResult(null);
         setScanError({
           code: 'INTERNAL_ERROR',
           message:
@@ -450,15 +476,29 @@ export function App({
   const handleBackToCockpit = useCallback(() => navigate('cockpit'), [navigate]);
   const handleBackToImpact = useCallback(() => navigate('impact'), [navigate]);
 
-  const activeChange =
+  const currentModeChanges = changes.filter(
+    (c) => (c.mode ?? 'DEMO') === dataMode
+  );
+  const activeChangeCandidate =
     changes.find((c) => c.id === selectedChangeId) ?? null;
+  const activeChange =
+    activeChangeCandidate && (activeChangeCandidate.mode ?? 'DEMO') === dataMode
+      ? activeChangeCandidate
+      : currentModeChanges[0] ?? null;
   const activeCachedAssessment = activeChange
     ? assessmentsByChangeId[activeChange.id]
     : undefined;
+  const activeScanResult =
+    (activeLiveProjectKey
+      ? scanResultsByProject[activeLiveProjectKey]
+      : undefined) ??
+    (hostProjectKey ? scanResultsByProject[hostProjectKey] : undefined) ??
+    null;
 
-  const projectSelected = Boolean(
-    dataMode === 'DEMO' || scanResult || hostProjectKey || activeChange?.projectKey
-  );
+  const projectSelected =
+    dataMode === 'DEMO'
+      ? true
+      : Boolean(activeScanResult) || activeChange?.mode === 'LIVE';
   const partSelected = Boolean(activeChange);
   const findingsReviewed = Boolean(activeCachedAssessment);
   const remediationDone = Boolean(
@@ -498,7 +538,7 @@ export function App({
                 type="button"
                 className="ps-mode-switcher__btn"
                 aria-pressed={dataMode === 'LIVE'}
-                onClick={() => setDataMode('LIVE')}
+                onClick={() => handleChangeDataMode('LIVE')}
               >
                 LIVE Jira Project
               </button>
@@ -506,7 +546,7 @@ export function App({
                 type="button"
                 className="ps-mode-switcher__btn"
                 aria-pressed={dataMode === 'DEMO'}
-                onClick={() => setDataMode('DEMO')}
+                onClick={() => handleChangeDataMode('DEMO')}
               >
                 DEMO (Seeded Data)
               </button>
@@ -518,9 +558,9 @@ export function App({
         </div>
 
         <div className="ps-header__status">
-          {dataMode === 'LIVE' && (scanResult?.project.key || hostProjectKey) && (
+          {dataMode === 'LIVE' && (activeScanResult?.project.key || hostProjectKey) && (
             <span className="ps-health-pill ps-mono">
-              Project: {scanResult?.project.key ?? hostProjectKey}
+              Project: {activeScanResult?.project.key ?? hostProjectKey}
             </span>
           )}
           {dataMode === 'DEMO' && (
@@ -630,15 +670,20 @@ export function App({
           <ChangeRegistrationForm
             service={service}
             dataMode={dataMode}
-            onChangeDataMode={(next) => setDataMode(next)}
+            onChangeDataMode={handleChangeDataMode}
             projects={projects}
             hostProjectKey={hostProjectKey}
             loadingProjects={loadingProjects}
             projectsError={projectsError}
             onReloadProjects={() => void loadProjects()}
-            scanResult={scanResult}
+            scanResult={activeScanResult}
+            scanResultsByProject={scanResultsByProject}
             scanningProject={scanningProject}
             scanError={scanError}
+            onSelectProjectKey={(nextKey) => {
+              setActiveLiveProjectKey(nextKey || null);
+              setScanError(null);
+            }}
             onScanProject={handleScanProject}
             onRegistered={handleRegistered}
             onAnalyzed={handleAnalyzed}
@@ -705,10 +750,10 @@ export function App({
             ) : (
               <div>Checking backend diagnostics…</div>
             )}
-            {scanResult && (
+            {activeScanResult && (
               <div>
-                Last live scan: <span className="ps-mono">{scanResult.project.key}</span> ({scanResult.issueCount} issues,{' '}
-                {scanResult.cacheHit ? 'cache hit' : 'fresh API read'} at {scanResult.scannedAt})
+                Last live scan: <span className="ps-mono">{activeScanResult.project.key}</span> ({activeScanResult.issueCount} issues,{' '}
+                {activeScanResult.cacheHit ? 'cache hit' : 'fresh API read'} at {activeScanResult.scannedAt})
               </div>
             )}
           </div>

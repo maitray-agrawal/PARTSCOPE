@@ -331,7 +331,7 @@ export class RemediationService {
     if (!PROJECT_KEY_REGEX.test(targetProjectKey)) {
       throw new PartscopeError(
         'VALIDATION_ERROR',
-        `Invalid targetProjectKey "${targetProjectKey}". Expected uppercase Jira key (e.g. ENG, PART).`
+        `Invalid targetProjectKey "${targetProjectKey}". Expected uppercase Jira key (e.g. ENG, KAN).`
       );
     }
 

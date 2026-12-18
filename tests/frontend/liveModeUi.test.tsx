@@ -252,4 +252,98 @@ describe('[ui-interaction] Guided LIVE Jira workflow, Impact Summary, and Clicka
       expect(screen.getByText(/No issues found in PSQA/i)).toBeInTheDocument();
     });
   });
+
+  it('F-06/F-07/F-08/F-12: scopes scans per project, shows truncation & all warnings, isolates LIVE vs DEMO Cockpit KPIs, and tracks Step 1 accurately', async () => {
+    const user = userEvent.setup();
+    const { service } = createLiveBackendHarness();
+
+    // Inject truncation + multiple warnings for PSQA scan
+    const baseScan = service.scanLiveProject.bind(service);
+    service.scanLiveProject = async (payload) => {
+      const res = await baseScan(payload);
+      if (res.ok && res.data && payload.projectKey === 'PSQA') {
+        return {
+          ok: true,
+          data: {
+            ...res.data,
+            truncated: true,
+            warnings: [
+              'Skipped malformed link on PSQA-99.',
+              'Project scan reached the configured 500-issue cap.',
+            ],
+          },
+        };
+      }
+      return res;
+    };
+
+    // Seed a DEMO change so we can verify LIVE Cockpit hides DEMO findings/KPIs
+    const demoReg = await service.registerChange({
+      changeReference: 'PCN-DEMO-ISOLATED',
+      supplier: 'Kestrel Demo',
+      oldComponentId: 'P-204',
+      proposedComponentId: 'P-204B',
+      summary: 'Seeded demo change for Cockpit isolation check',
+    });
+    await service.analyzeChange({ changeId: demoReg.data!.change.id });
+
+    render(
+      <App
+        service={service}
+        serviceMode="mock"
+        initialDataMode="LIVE"
+        initialScreen="cockpit"
+      />
+    );
+
+    // Step 1 must NOT show complete before a project scan completes
+    const step1Btn = screen.getByRole('button', { name: /1 Select project/i });
+    expect(step1Btn).toHaveAttribute('data-complete', 'false');
+
+    // LIVE Cockpit hides DEMO rows & shows 0 active LIVE changes + count note
+    await waitFor(() => {
+      expect(
+        screen.getByText(/1 change\(s\) exist in DEMO \(Seeded Data\) mode/i)
+      ).toBeInTheDocument();
+    });
+    expect(screen.queryByText('PCN-DEMO-ISOLATED')).not.toBeInTheDocument();
+
+    // Toggle to DEMO mode shows the DEMO change
+    await user.click(screen.getByRole('button', { name: 'DEMO (Seeded Data)' }));
+    await waitFor(() => {
+      expect(screen.getByText('PCN-DEMO-ISOLATED')).toBeInTheDocument();
+    });
+
+    // Switch back to LIVE and go to Register Change -> Step 1 & Step 2
+    await user.click(screen.getByRole('button', { name: 'LIVE Jira Project' }));
+    await user.click(screen.getByRole('button', { name: 'Register Change' }));
+
+    await waitFor(() => {
+      expect(screen.getByLabelText(/Accessible Jira projects/i)).toBeInTheDocument();
+    });
+    await user.click(screen.getByRole('button', { name: /Scan Jira project/i }));
+
+    // Truncation banner AND both warnings[0] and warnings[1] must be rendered
+    await waitFor(() => {
+      expect(screen.getByText(/Partial Jira scan:/i)).toBeInTheDocument();
+      expect(screen.getByText(/Skipped malformed link on PSQA-99/i)).toBeInTheDocument();
+      expect(
+        screen.getByText(/Project scan reached the configured 500-issue cap/i)
+      ).toBeInTheDocument();
+    });
+
+    // Step 1 now complete after real scan!
+    expect(
+      screen.getByRole('button', { name: /1 Select project/i })
+    ).toHaveAttribute('data-complete', 'true');
+
+    // Pick BRK-204 candidate, then switch project to EMPTY -> clears stale scan & oldComponentId
+    await user.click(screen.getByRole('button', { name: /BRK-204/i }));
+    const oldPartInput = screen.getByLabelText(/Old part or Jira issue \*/i) as HTMLInputElement;
+    expect(oldPartInput.value).toBe('PART-BRK-204');
+
+    await user.selectOptions(screen.getByLabelText(/Accessible Jira projects/i), 'EMPTY');
+    expect(oldPartInput.value).toBe('');
+    expect(screen.queryByText(/Scanned PSQA/i)).not.toBeInTheDocument();
+  });
 });

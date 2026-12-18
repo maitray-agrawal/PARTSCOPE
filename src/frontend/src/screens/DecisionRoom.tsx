@@ -851,7 +851,7 @@ export function DecisionRoom({
               Rovo Investigation — PARTSCOPE Change Analyst
             </h3>
             <p className="ps-section-header__desc">
-              Agent <span className="ps-mono">partscope-change-analyst</span> uses read-only actions only. Manifest configuration is static; live site availability is checked by the Jira runtime (<span className="ps-mono">rovo.isEnabled()</span>).
+              Read-only AI assistant over persisted engineering findings and evidence records. Live site availability depends on your Jira workspace Rovo access.
             </p>
           </div>
           <div className="ps-row-actions">
@@ -870,7 +870,7 @@ export function DecisionRoom({
                   : 'Unavailable in current context'}
             </span>
             <span className="ps-badge ps-badge--neutral">
-              ROVO AGENT CONFIGURED · READ-ONLY ACTIONS
+              READ-ONLY ASSISTANT · NO WRITES
             </span>
           </div>
         </div>
@@ -906,7 +906,7 @@ export function DecisionRoom({
         )}
         {rovoPreview && (
           <div className="ps-alert-banner" role="region" aria-label="Read-only Rovo context preview" style={{ marginTop: '12px', flexDirection: 'column', alignItems: 'flex-start' }}>
-            <strong>Read-only Context Preview — Configured in Manifest (Rovo availability is checked by the Jira runtime)</strong>
+            <strong>Read-only Rovo Context Preview (Rovo availability is checked by the Jira runtime)</strong>
             <span>{rovoPreview.summary}</span>
             <span className="ps-field__hint">
               Previewing context reads persisted backend assessment records only; it does not verify tenant Rovo entitlement or prove successful agent invocation.
