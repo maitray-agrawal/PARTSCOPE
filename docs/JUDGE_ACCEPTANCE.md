@@ -28,9 +28,9 @@ Confirm the Forge installation requests only the three minimal scopes declared i
 - `read:jira-work`
 - `write:jira-work`
 
-### 3. First Launch & 11-Node Dataset
+### 3. First Launch & Bundled Dataset
 - Open Jira **Apps → PARTSCOPE** (`jira:globalPage`), or open a Jira Project sidebar and select **PARTSCOPE** (`jira:projectPage`).
-- Confirm the header displays **`MODE: FORGE`** and **`Dataset: 11 nodes (VALID)`** (bundled [`data/fixtures/p204-change-dataset.json`](../data/fixtures/p204-change-dataset.json) initializes automatically when KVS `dataset:active` is empty).
+- Confirm the header displays **`MODE: FORGE`** and **`Dataset: 12 nodes (VALID)`** (or **`11 nodes (VALID)`** on Production `v2.0.0`, where [`data/fixtures/p204-change-dataset.json`](../data/fixtures/p204-change-dataset.json) initializes automatically when KVS `dataset:active` is empty). Note: Production `v2.0.0` does not yet include `COMP-P-999B`, so evaluate `P-204 → P-204B` directly on `v2.0.0`.
 
 ### 4. Register `P-204 → P-204B` Change
 - Navigate to **Register Change** and click **Fill P-204 → P-204B example** (or enter `oldComponentId: P-204`, `proposedComponentId: P-204B`, supplier `Kestrel Connect Systems`, reference `PCN-2026-204B-NEW`).

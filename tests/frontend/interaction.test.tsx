@@ -115,7 +115,7 @@ describe('[ui-interaction] PARTSCOPE React Screens, Accessibility & Backend Cont
 
     await waitFor(() => {
       expect(
-        screen.getByText(/Dataset: 11 nodes \(VALID\)/i)
+        screen.getByText(/Dataset: 12 nodes \(VALID\)/i)
       ).toBeInTheDocument();
     });
     expect(screen.getByText(/No engineering changes registered/i)).toBeInTheDocument();
@@ -228,6 +228,10 @@ describe('[ui-interaction] PARTSCOPE React Screens, Accessibility & Backend Cont
     expect(
       screen.getByText('COMP-P-204 to QI-2026-07 (UNKNOWN)')
     ).toBeInTheDocument();
+    expect(
+      screen.getByLabelText('Selected finding supporting evidence')
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Ref: SYN-BOM-101/i)).toBeInTheDocument();
 
     // Toggle to accessible list view and verify alternate path count on SPEC-HV-012
     await user.click(screen.getByRole('button', { name: 'Accessible list view' }));
@@ -736,5 +740,33 @@ describe('[ui-interaction] PARTSCOPE React Screens, Accessibility & Backend Cont
       expect(screen.getByText(/HTTP 403/i)).toBeInTheDocument();
     });
     expect(screen.queryByText(/Proposal ID/i)).not.toBeInTheDocument();
+  });
+
+  it('registers and analyzes no-impact preset P-999 -> P-999B end-to-end against external P-204 dataset', async () => {
+    const user = userEvent.setup();
+    const { service } = createBackendBackedService({
+      fallbackDataset: externalP204Dataset as DependencyDataset,
+    });
+
+    render(<App service={service} serviceMode="mock" initialScreen="register" />);
+
+    await user.click(
+      screen.getByRole('button', { name: /Fill P-999 → P-999B \(no-impact\) example/i })
+    );
+    await user.click(screen.getByRole('button', { name: /^Register change$/ }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Registered PCN-2026-999B-NEW/i)).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Run impact analysis' }));
+    await waitFor(() => {
+      expect(screen.getByText(/0 downstream finding\(s\)/i)).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Open Impact Explorer' }));
+    await waitFor(() => {
+      expect(screen.getByText('No downstream impact detected')).toBeInTheDocument();
+    });
   });
 });

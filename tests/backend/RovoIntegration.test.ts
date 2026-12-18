@@ -59,7 +59,7 @@ describe('Rovo Read-Only Integration & Privacy', () => {
     expect(data.runtimeAvailabilityMode).toBe('JIRA_RUNTIME_BRIDGE');
     expect(data.statusMessage).toContain('rovo.isEnabled()');
     expect(data).not.toHaveProperty('verifiedInSite');
-    expect(data.confirmedFindingsCount).toBe(5);
+    expect(data.confirmedFindingsCount).toBe(6);
     expect(data.potentialFindingsCount).toBe(1);
     expect(data.unknownFindingsCount).toBe(1);
     expect(data.guardrails).toEqual([...ROVO_GUARDRAILS]);
@@ -72,6 +72,7 @@ describe('Rovo Read-Only Integration & Privacy', () => {
     expect(data.affectedComponents.map((c) => c.nodeId)).toEqual(['COMP-H-410']);
     expect(data.relevantProceduresAndSpecs.map((s) => s.nodeId).sort()).toEqual([
       'SPEC-HV-012',
+      'VAL-LATCH-10',
       'VAL-THERM-09',
     ]);
     expect(data.qualityInvestigations.map((q) => q.nodeId)).toEqual([
@@ -90,16 +91,16 @@ describe('Rovo Read-Only Integration & Privacy', () => {
 
     const evById = new Map(data.evidenceSources.map((e) => [e.evidenceId, e]));
     expect(evById.get('EV-BOM-101')?.status).toBe('CURRENT');
-    expect(evById.get('EV-BOM-101')?.sourceReference).toBe('PLM-EBOM-4410');
-    expect(evById.get('EV-OUTDATED-301')?.status).toBe('OUTDATED');
-    expect(evById.get('EV-VAL-501')?.status).toBe('MISSING');
+    expect(evById.get('EV-BOM-101')?.sourceReference).toBe('SYN-BOM-101');
+    expect(evById.get('EV-OLD-301')?.status).toBe('OUTDATED');
+    expect(evById.get('EV-MISSING-501')?.status).toBe('MISSING');
     expect(evById.get('EV-CONFLICT-401')?.status).toBe('CONFLICTING');
-    expect(evById.get('EV-MISSING-QI-2026-07')?.sourceReference).toBe('MISSING');
+    expect(evById.get('EV-UNRESOLVED-701')?.sourceReference).toBe('MISSING');
     expect(byNode.get('QI-2026-07')?.evidenceReferences).toContain(
-      'EV-MISSING-QI-2026-07:MISSING (MISSING)'
+      'EV-UNRESOLVED-701:MISSING (MISSING)'
     );
 
-    expect(data.dependencyPaths).toHaveLength(7);
+    expect(data.dependencyPaths).toHaveLength(8);
     expect(data.assessmentWarnings.length).toBeGreaterThan(0);
     expect(data.remediationSummary).toBeNull();
   });
@@ -351,7 +352,7 @@ describe('Rovo Read-Only Integration & Privacy', () => {
     const unified = createRovoActionHandler(container.rovoService);
 
     const routedEvidence = (await unified(
-      { inputs: { changeId: change.id, evidenceId: 'EV-OUTDATED-301' } },
+      { inputs: { changeId: change.id, evidenceId: 'EV-OLD-301' } },
       { actionKey: 'get-evidence-details' }
     )) as ApiResponse<RovoEvidenceActionResponse>;
     expect(routedEvidence.ok).toBe(true);

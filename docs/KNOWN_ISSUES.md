@@ -61,7 +61,7 @@ Status vocabulary used across all entries: `FIXED` · `PARTIALLY FIXED` · `OPEN
 - **Area:** Production `2.0.0` Distribution & Onboarding
 - **Description:** Production `2.0.0` currently reports `0` external clean-site installations in this workspace because only the development Jira site (`one-atlas-euxm.atlassian.net`) was accessible to the engineering team.
 - **Reproduction Steps:** Attempt Forge distribution install on a second Jira Cloud site with no prior PARTSCOPE KVS records.
-- **Expected Behaviour:** Fresh install succeeds cleanly, loads `11 nodes (VALID)` from bundled dataset, runs P-204 → P-204B, creates Jira tasks in an existing project, and invokes Rovo if entitled.
+- **Expected Behaviour:** Fresh install succeeds cleanly, loads `Dataset: 12 nodes (VALID)` (`11 nodes` in `v2.0.0`) from bundled dataset, runs P-204 → P-204B, creates Jira tasks in an existing project, and invokes Rovo if entitled.
 - **Actual Behaviour:** Unable to verify autonomously here due to single-site environment constraint.
 - **Status:** `BLOCKED`
 - **Workaround:** Automated `InMemoryStorageAdapter` cold-start test verifies `p204-change-dataset.json` loads with empty storage (`tests/fixtures/externalWorkflow.test.ts`). Execute [`docs/JUDGE_ACCEPTANCE.md`](JUDGE_ACCEPTANCE.md) when a second Jira Cloud site is available.
@@ -126,17 +126,17 @@ Status vocabulary used across all entries: `FIXED` · `PARTIALLY FIXED` · `OPEN
 
 ---
 
-### `KI-08` — Three Divergent Synthetic Fixtures Across Internal Layers
+### `KI-08` — Intentional Separation of UI Cycle-Demo Mock Fixture (`MOCK_DEPENDENCY_DATASET`) & Legacy Seed
 - **Severity:** Low
 - **Area:** `data/fixtures/p204-change-dataset.json`, `src/backend/fixtures/syntheticSeed.ts`, `src/frontend/src/services/mockFixtures.ts`
-- **Description:** Production Forge runtime (`src/index.ts`) uses `p204-change-dataset.json` (`11` nodes, `8` findings, `6C/1P/1U`), unit test defaults use `SYNTHETIC_SEED_DATASET` (`10` nodes, `7` findings, `5C/1P/1U`), and local UI mock dev uses `MOCK_DEPENDENCY_DATASET` (`12` nodes).
-- **Reproduction Steps:** Compare counts between live Jira app (`8` findings) and unit tests using default container fallback (`7` findings) or Vite mock dev server.
-- **Expected Behaviour:** One single canonical source of truth dataset across dev mock, tests, and production.
-- **Actual Behaviour:** Deliberately preserved internal unit-test fixtures during prior merges to avoid breaking legacy unit assertions while keeping `p204-change-dataset.json` authoritative in production.
-- **Status:** `OPEN`
-- **Workaround:** Integration/acceptance tests explicitly inject `p204-change-dataset.json`.
-- **Proposed Next Fix:** Consolidate `syntheticSeed.ts` and `mockFixtures.ts` onto `p204-change-dataset.json` and update older 7-finding test assertions post-hackathon.
-- **Test Status:** Verified independently (`p204ExpectedAssessment.test.ts` checks `8` findings; `P204Workflow.test.ts` checks `7` findings).
+- **Description:** Backend defaults (`GraphRepository` + `src/index.ts` + workflow/Rovo/contract integration tests) are now unified onto authoritative `data/fixtures/p204-change-dataset.json` (`12` nodes including `COMP-P-999B`, `8` findings `6C/1P/1U`, `EV-UNRESOLVED-701`). `SYNTHETIC_SEED_DATASET` (`10` nodes, `7` findings) is preserved explicitly as a legacy secondary unit-test fixture, and `MOCK_DEPENDENCY_DATASET` (`12` nodes including cycle node `COMP-C-205` + `COMP-P-999B`, `8` findings) is preserved for Vite standalone cycle demonstrations (`tests/frontend/mockService.test.ts`).
+- **Reproduction Steps:** Compare standalone Vite mock dev mode (`COMP-C-205` cyclic finding) with live Forge runtime (`VAL-LATCH-10` instead of `COMP-C-205`).
+- **Expected Behaviour:** Live Forge and backend integration suites share one canonical P-204 source of truth (`data/fixtures/p204-change-dataset.json`); secondary cycle/edge fixtures remain explicitly scoped.
+- **Actual Behaviour:** Backend default, Forge runtime, and workflow tests are unified on `p204-change-dataset.json`, while `mockFixtures.ts` continues to exercise cycle warnings in Vite mock mode.
+- **Status:** `PARTIALLY FIXED` (backend/runtime reconciliation completed; UI mock cycle fixture intentionally retained separately).
+- **Workaround:** Run backend-backed Vitest suites (`tests/fixtures/`, `tests/integration/P204Workflow.test.ts`, `tests/frontend/interaction.test.tsx`) or live Forge for authoritative `partscope-p204-external-v1` counts.
+- **Proposed Next Fix:** Optionally merge `VAL-LATCH-10` into standalone `mockFixtures.ts` post-hackathon while preserving a dedicated cycle demo node.
+- **Test Status:** Verified independently (`p204ExpectedAssessment.test.ts`, `P204Workflow.test.ts`, `DeterministicEngineStress.test.ts`, `mockService.test.ts`).
 
 ---
 

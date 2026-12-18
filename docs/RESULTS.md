@@ -27,7 +27,7 @@ Validated directly against [`data/fixtures/p204-change-dataset.json`](../data/fi
 | Metric | Result |
 |---|---|
 | Dataset ID & Version | `partscope-p204-external-v1` · `v1.0.0` |
-| Nodes | **11** (`11` unique node IDs) |
+| Nodes | **12** (`12` unique node IDs including isolated `COMP-P-999B`; `11` in frozen `v2.0.0`) |
 | Dependencies | **9** |
 | Catalog Evidence Records | **7** |
 | Validation Status | **`VALID`** |
@@ -88,17 +88,17 @@ Evaluated by [`EvidenceService`](../src/engine/EvidenceService.ts) on the `P-204
 
 ---
 
-## G. Automated Testing & Build Verification (`main @ 965cfb2`, CI Run #47)
+## G. Automated Testing & Build Verification (`quality/codegeist-winner-readiness`)
 
 | Command | Result | Details |
 |---|---|---|
 | `npm run typecheck` | **PASS** (exit `0`) | Backend, shared, engine, Rovo, and backend/fixture tests |
 | `npm run typecheck:ui` | **PASS** (exit `0`) | React 19 UI + `src/shared` + UI tests |
 | `npm run lint` | **PASS** (exit `0`) | ESLint over `src` and `tests` (UI lint excluded per `eslint.config.mjs`) |
-| `npm test -- --coverage` | **PASS** (exit `0`) | **24 test files passed (24)** · **133 tests passed (133)** · **0 failed** · **0 skipped** |
-| Coverage (`v8`) | **PASS** | **83.3% Stmts · 81.5% Branch · 86.27% Funcs · 83.3% Lines** |
-| `npm run build` | **PASS** (exit `0`) | `tsc -p tsconfig.build.json` + Vite UI production build (`3.36s`, `dist/index.html` + chunk assets) |
-| `forge lint` | **PASS** (exit `0`) | `@forge/cli@16.1.0` — `No issues found.` |
+| `npm test -- --coverage` | **PASS** (exit `0`) | **25 test files passed (25)** · **138 tests passed (138)** · **0 failed** · **0 skipped** |
+| Coverage (`v8`) | **PASS** | **83.38% Stmts · 81.63% Branch · 86.27% Funcs · 83.38% Lines** |
+| `npm run build` | **PASS** (exit `0`) | `tsc -p tsconfig.build.json` + Vite UI production build (`3.74s`, `dist/index.html` + chunk assets) |
+| `forge lint -e development` | **PASS** (exit `0`) | `@forge/cli@16.1.0` — `No issues found.` |
 
 *(Note: [`ForgeKvsAdapter.ts`](../src/backend/repositories/ForgeKvsAdapter.ts) shows `0%` Vitest coverage because `@forge/kvs` is provided by the Forge runtime; transaction constraint checks in `StorageAdapter.ts` and repository atomicity in `InMemoryStorageAdapter.ts` are covered by automated tests.)*
 
@@ -129,7 +129,7 @@ Evaluated by [`EvidenceService`](../src/engine/EvidenceService.ts) on the `P-204
 
 | Verification Tier | Status | Notes |
 |---|---|---|
-| Automated unit, contract, benchmark & React UI tests | **VERIFIED** | 24 files, 133 tests passed on merged `main @ 965cfb2` (`PARTSCOPE CI — Run #47`) using `InMemoryStorageAdapter` and mocked Jira REST / Forge Bridge stubs |
+| Automated unit, contract, benchmark & React UI tests | **VERIFIED** | 25 files, 138 tests passed (`quality/codegeist-winner-readiness` over unified `p204-change-dataset.json`) using `InMemoryStorageAdapter` and mocked Jira REST / Forge Bridge stubs |
 | Local build & Forge manifest validation | **VERIFIED** | `npm run build` + `forge lint` passed cleanly (`manifest.yml` runtime `nodejs22.x`; CI/local checks on Node `24.22.1`) |
 | Development Jira site (`one-atlas-euxm.atlassian.net`) | **VERIFIED ON PRIOR DEPLOY** | Verified full P-204 workflow, `PSQA-1..3`, rejected proposal `PCN-QA-PSQA-C`, and live Rovo 3-action invocation prior to PR `#4`; newly merged project verification (`verifyProject`) & pre-creation update remain `NOT TESTED` live |
 | Production `2.0.0` deployment & Eligibility | **INTACT / ELIGIBLE** | Production `2.0.0` (`57fc8cf2`) remains untouched (`forge eligibility -e production`: Eligible) and has not received PR `#4` hardening changes |

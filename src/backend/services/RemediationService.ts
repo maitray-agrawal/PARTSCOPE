@@ -897,6 +897,15 @@ export class RemediationService {
         continue;
       }
 
+      // Re-check persisted proposal state after Jira search to shrink staggered KVS races
+      const freshProposal = await this.remediationRepo.findById(proposal.id);
+      const freshTask = freshProposal?.tasks.find((t) => t.id === task.id);
+      if (freshTask && freshTask.approvalState === 'CREATED' && freshTask.jiraIssueKey) {
+        nextTasks[idx] = freshTask;
+        alreadyCreatedIssueKeys.push(freshTask.jiraIssueKey);
+        continue;
+      }
+
       // Step B: No existing Jira issue found — call Jira issue creation
       let created: CreatedJiraIssue;
       try {

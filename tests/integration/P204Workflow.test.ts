@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { SYNTHETIC_SEED_DATASET } from '../../src/backend/fixtures/syntheticSeed';
+import demoDataset from '../../data/fixtures/p204-change-dataset.json';
 import { InMemoryStorageAdapter } from '../../src/backend/repositories/InMemoryStorageAdapter';
+import type { DependencyDataset } from '../../src/shared/types';
 import { RemediationRepository } from '../../src/backend/repositories/RemediationRepository';
 import { createPartscopeContainer } from '../../src/backend/resolvers/partscopeResolver';
 import type {
@@ -103,15 +104,15 @@ describe('[integration] P-204 -> P-204B Complete Backend Acceptance Workflow', (
     expect(persistedAssessment).toEqual(analysis.assessment);
 
     expect(persistedAssessment.summaryCounts).toEqual({
-      totalFindings: 7,
+      totalFindings: 8,
       evidenceGapCount: 4,
       byClassification: {
-        CONFIRMED: 5,
+        CONFIRMED: 6,
         POTENTIAL: 1,
         UNKNOWN: 1,
       },
       byEvidenceStatus: {
-        CURRENT: 3,
+        CURRENT: 4,
         OUTDATED: 1,
         MISSING: 2,
         CONFLICTING: 1,
@@ -120,7 +121,7 @@ describe('[integration] P-204 -> P-204B Complete Backend Acceptance Workflow', (
         COMPONENT: 1,
         VEHICLE_VARIANT: 3,
         SPECIFICATION: 1,
-        VALIDATION_PROCEDURE: 1,
+        VALIDATION_PROCEDURE: 2,
         QUALITY_INVESTIGATION: 1,
       },
     });
@@ -165,7 +166,7 @@ describe('[integration] P-204 -> P-204B Complete Backend Acceptance Workflow', (
     const evidenceBundle = await container.assessmentService.getEvidence(change.id);
 
     expect(evidenceBundle.gapSummary).toEqual({
-      current: 3,
+      current: 4,
       outdated: 1,
       missing: 2,
       conflicting: 1,
@@ -173,18 +174,18 @@ describe('[integration] P-204 -> P-204B Complete Backend Acceptance Workflow', (
 
     const byId = new Map(evidenceBundle.evidence.map((e) => [e.id, e]));
     expect(byId.get('EV-BOM-101')?.status).toBe('CURRENT');
-    expect(byId.get('EV-BOM-101')?.sourceReference).toBe('PLM-EBOM-4410');
-    expect(byId.get('EV-OUTDATED-301')?.status).toBe('OUTDATED');
-    expect(byId.get('EV-VAL-501')?.status).toBe('MISSING');
+    expect(byId.get('EV-BOM-101')?.sourceReference).toBe('SYN-BOM-101');
+    expect(byId.get('EV-OLD-301')?.status).toBe('OUTDATED');
+    expect(byId.get('EV-MISSING-501')?.status).toBe('MISSING');
     expect(byId.get('EV-CONFLICT-401')?.status).toBe('CONFLICTING');
-    expect(byId.get('EV-MISSING-QI-2026-07')?.status).toBe('MISSING');
-    expect(byId.get('EV-MISSING-QI-2026-07')?.sourceReference).toBe('MISSING');
+    expect(byId.get('EV-UNRESOLVED-701')?.status).toBe('MISSING');
+    expect(byId.get('EV-UNRESOLVED-701')?.sourceReference).toBe('MISSING');
 
     const qiFinding = assessment.findings.find((f) => f.node.id === 'QI-2026-07');
-    expect(qiFinding?.evidenceIds).toEqual(['EV-MISSING-QI-2026-07']);
+    expect(qiFinding?.evidenceIds).toEqual(['EV-UNRESOLVED-701']);
     expect(assessment.findings.every((f) => f.evidenceIds.length > 0)).toBe(true);
     expect(
-      assessment.warnings.some((w) => w.includes('Missing evidence for QI-2026-07'))
+      assessment.warnings.some((w) => w.includes('Missing evidence record "EV-UNRESOLVED-701"'))
     ).toBe(true);
   });
 
@@ -228,16 +229,17 @@ describe('[integration] P-204 -> P-204B Complete Backend Acceptance Workflow', (
     expect(ctx.affectedComponents.map((n) => n.nodeId)).toEqual(['COMP-H-410']);
     expect(ctx.relevantProceduresAndSpecs.map((n) => n.nodeId).sort()).toEqual([
       'SPEC-HV-012',
+      'VAL-LATCH-10',
       'VAL-THERM-09',
     ]);
     expect(ctx.qualityInvestigations.map((n) => n.nodeId)).toEqual(['QI-2026-07']);
-    expect(ctx.dependencyPaths).toHaveLength(7);
-    expect(ctx.confirmedFindingsCount).toBe(5);
+    expect(ctx.dependencyPaths).toHaveLength(8);
+    expect(ctx.confirmedFindingsCount).toBe(6);
     expect(ctx.potentialFindingsCount).toBe(1);
     expect(ctx.unknownFindingsCount).toBe(1);
     expect(ctx.guardrails).toEqual([...ROVO_GUARDRAILS]);
     expect(
-      ctx.evidenceSources.some((e) => e.sourceReference === 'PLM-EBOM-4410')
+      ctx.evidenceSources.some((e) => e.sourceReference === 'SYN-BOM-101')
     ).toBe(true);
 
     expect(ctx.remediationSummary?.approvalRequired).toBe(false);
@@ -605,7 +607,7 @@ describe('[integration] P-204 -> P-204B Complete Backend Acceptance Workflow', (
     ).toEqual(created.createdIssueKeys);
     expect(loadedIdem?.issueKeys).toEqual(created.createdIssueKeys);
     expect(diagnostics.validation.valid).toBe(true);
-    expect(diagnostics.validation.nodeCount).toBe(SYNTHETIC_SEED_DATASET.nodes.length);
+    expect(diagnostics.validation.nodeCount).toBe((demoDataset as DependencyDataset).nodes.length);
 
     // Idempotent retry on new container still skips Jira
     const replayOnReader = await reader.remediationService.createRemediation(
@@ -620,7 +622,7 @@ describe('[integration] P-204 -> P-204B Complete Backend Acceptance Workflow', (
     expect(readerJiraCalls).toHaveLength(0);
 
     const directValidator = new DependencyDatasetValidator();
-    expect(directValidator.validate(SYNTHETIC_SEED_DATASET).valid).toBe(true);
+    expect(directValidator.validate(demoDataset as DependencyDataset).valid).toBe(true);
   });
 
   it('Test 8 — End-to-end KVS persistence crash after Jira creation recovers existing issue on retry without duplicating', async () => {

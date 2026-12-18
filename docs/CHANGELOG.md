@@ -4,6 +4,18 @@ All notable releases and engineering hardening changes are recorded accurately b
 
 ---
 
+## `Unreleased — branch: quality/codegeist-winner-readiness` (2026-12-18)
+
+> Built on `main @ a9c63753f04dd93aaf9c64dd34a7096ed6168bfc`. **Production Forge `2.0.0` remains untouched at baseline commit `57fc8cf2a6958b0ebcbe0af844935e16467e2119`.**
+
+### Fixed & Reconciled (Branch / Development Only — Not Deployed to Production `2.0.0`)
+- **Live `P-999 → P-999B` Preset & Single Backend Dataset Source:** Added `COMP-P-999B` (`P-999B`) to `data/fixtures/p204-change-dataset.json` (`12` nodes total, zero change to `P-204 → P-204B` 8-finding/18-link/4-gap assessment) and switched `GraphRepository.ts` default fallback from legacy `syntheticSeed.ts` (`7` findings) to `data/fixtures/p204-change-dataset.json` (`8` findings).
+- **Inline Supporting Evidence Provenance (`ImpactExplorer.tsx`):** Added read-only cited evidence cards inside Finding Details showing evidence ID, status (`CURRENT` / `OUTDATED` / `MISSING` / `CONFLICTING`), title, `sourceReference`, revision, and conflict references.
+- **Staggered Pre-Create KVS Check (`RemediationService.ts`):** Added a fresh `remediationRepo.findById()` check after JQL search before calling `createIssue`, recovering staggered completions without claiming distributed KVS locks.
+- **Deterministic Engine Stress Suite:** Added `tests/backend/DeterministicEngineStress.test.ts` and E2E `P-999 → P-999B` interaction coverage, bringing the suite to **`25` test files / `138` passing tests**.
+
+---
+
 ## `Unreleased — merged to main on 2026-12-17`
 
 > Merged into `main` (`965cfb2ea1b716a83516b999ab658453de024438`) via **PR `#4 — Final hardening`** (`df6069b`, `c89ba78`), verified by GitHub Actions **`PARTSCOPE CI — Run #47 — SUCCESS`**. **Production Forge `2.0.0` remains at baseline commit `57fc8cf2a6958b0ebcbe0af844935e16467e2119` and has not yet been upgraded.**

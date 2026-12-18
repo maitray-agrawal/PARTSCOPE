@@ -651,6 +651,74 @@ export function ImpactExplorer({
                       : 'NONE (MISSING)'}
                   </dd>
                 </dl>
+                {selectedFinding.evidenceIds.length > 0 && (
+                  <div
+                    aria-label="Selected finding supporting evidence"
+                    style={{ marginBottom: '12px' }}
+                  >
+                    <div
+                      className="ps-field__label"
+                      style={{ marginBottom: '6px' }}
+                    >
+                      Supporting evidence records
+                    </div>
+                    <ul
+                      style={{
+                        listStyle: 'none',
+                        padding: 0,
+                        margin: 0,
+                        display: 'grid',
+                        gap: '8px',
+                      }}
+                    >
+                      {selectedFinding.evidenceIds.map((evId) => {
+                        const record = assessment.evidence.find(
+                          (item) => item.id === evId
+                        );
+                        return (
+                          <li
+                            key={evId}
+                            style={{
+                              border: '1px solid #dfe1e6',
+                              borderRadius: '4px',
+                              padding: '8px',
+                              fontSize: '12px',
+                            }}
+                          >
+                            <div
+                              style={{
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                                alignItems: 'center',
+                                gap: '6px',
+                                flexWrap: 'wrap',
+                              }}
+                            >
+                              <span className="ps-mono">
+                                <strong>{evId}</strong>
+                              </span>
+                              <EvidenceChip
+                                status={record?.status ?? 'MISSING'}
+                              />
+                            </div>
+                            <div>{record?.title ?? 'Unresolved evidence record'}</div>
+                            <div className="ps-field__hint ps-mono">
+                              Ref: {record?.sourceReference ?? 'MISSING'} · Rev:{' '}
+                              {record?.revision ?? 'N/A'}
+                            </div>
+                            {record?.conflictingWithIds &&
+                              record.conflictingWithIds.length > 0 && (
+                                <div className="ps-field__hint ps-mono">
+                                  Conflicts with:{' '}
+                                  {record.conflictingWithIds.join(', ')}
+                                </div>
+                              )}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                )}
                 <p className="ps-state-block__message">
                   {selectedFinding.rationale}
                 </p>

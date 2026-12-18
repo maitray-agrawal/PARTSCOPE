@@ -53,7 +53,7 @@ describe('Forge Resolver End-to-End Workflow & Security', () => {
     });
     expect(analyzed.ok).toBe(true);
     expect(analyzed.data!.change.status).toBe('ANALYZED');
-    expect(analyzed.data!.assessment.summaryCounts.totalFindings).toBe(7);
+    expect(analyzed.data!.assessment.summaryCounts.totalFindings).toBe(8);
 
     const fetchedAsm = await handlers[RESOLVER_OPERATIONS.GET_ASSESSMENT]({
       payload: { changeId },

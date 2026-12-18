@@ -959,4 +959,83 @@ describe('RemediationService', () => {
     ).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
     expect(storage).toBeTruthy();
   });
+
+  it('re-checks fresh KVS proposal state before createIssue to recover staggered completions even when JQL search lags', async () => {
+    const storage = new InMemoryStorageAdapter();
+    let createCalls = 0;
+    const baseClient: JiraClient = {
+      findIssuesByLabel: async () => [],
+      createIssue: async (input) => {
+        createCalls += 1;
+        return {
+          id: '701',
+          key: `${input.projectKey}-701`,
+          url: `https://one-atlas-euxm.atlassian.net/browse/${input.projectKey}-701`,
+        };
+      },
+    };
+    const container = createPartscopeContainer(storage, baseClient);
+    const change = await container.changeService.registerChange(
+      {
+        changeReference: 'SCN-STAGGER-1',
+        supplier: 'Apex',
+        oldComponentId: 'P-204',
+        proposedComponentId: 'P-204B',
+        summary: 'Verify staggered pre-create KVS check',
+        projectKey: 'PSQA',
+      },
+      'reviewer-1'
+    );
+    await container.assessmentService.analyzeChange(change.id);
+    const proposal = await container.remediationService.proposeRemediation({
+      changeId: change.id,
+      targetProjectKey: 'PSQA',
+    });
+    const t0 = proposal.tasks[0].id;
+    await container.remediationService.recordDecision(
+      {
+        changeId: change.id,
+        proposalId: proposal.id,
+        decision: 'APPROVE',
+        approvedTaskIds: [t0],
+      },
+      'reviewer-1'
+    );
+
+    const staggeredClient: JiraClient = {
+      findIssuesByLabel: async () => {
+        // Simulate another request persisting KVS right before Jira JQL indexing reflects it
+        const existing = await storage.get<typeof proposal>(`remediation:${proposal.id}`);
+        if (existing) {
+          await storage.set(`remediation:${proposal.id}`, {
+            ...existing,
+            status: 'CREATED',
+            tasks: existing.tasks.map((t) =>
+              t.id === t0
+                ? {
+                    ...t,
+                    approvalState: 'CREATED',
+                    jiraIssueKey: 'PSQA-777',
+                    jiraIssueUrl: 'https://one-atlas-euxm.atlassian.net/browse/PSQA-777',
+                  }
+                : t
+            ),
+          });
+        }
+        return [];
+      },
+      createIssue: async () => {
+        createCalls += 1;
+        return { id: '778', key: 'PSQA-778', url: null };
+      },
+    };
+    const staggeredContainer = createPartscopeContainer(storage, staggeredClient);
+    const res = await staggeredContainer.remediationService.createRemediation(
+      { changeId: change.id, proposalId: proposal.id, idempotencyKey: 'stagger-key' },
+      'reviewer-1'
+    );
+    expect(createCalls).toBe(0);
+    expect(res.alreadyCreatedIssueKeys).toEqual(['PSQA-777']);
+    expect(res.createdIssueKeys).toEqual([]);
+  });
 });

@@ -256,7 +256,7 @@ describe('DependencyDatasetValidator & Graph Integrity', () => {
 
     // Valid fallback dataset works
     const fallback = await repo.getActiveDataset();
-    expect(fallback.datasetId).toBe(SYNTHETIC_SEED_DATASET.datasetId);
+    expect(fallback.datasetId).toBe(p204ExternalDataset.datasetId);
 
     // Invalid write rejected without mutating storage
     await expect(
@@ -357,7 +357,7 @@ describe('DependencyDatasetValidator & Graph Integrity', () => {
     expect(freshHealth.data?.activeDatasetId).toBe('partscope-p204-external-v1');
     expect(freshHealth.data?.activeDatasetVersion).toBe('1.0.0');
     expect(freshHealth.data?.datasetValidationStatus).toBe('VALID');
-    expect(freshHealth.data?.datasetNodeCount).toBe(11);
+    expect(freshHealth.data?.datasetNodeCount).toBe(12);
     expect(freshHealth.data?.datasetDependencyCount).toBe(9);
     expect(freshHealth.data?.datasetEvidenceCount).toBe(7);
 

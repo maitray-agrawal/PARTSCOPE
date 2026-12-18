@@ -1,7 +1,8 @@
 # PARTSCOPE — Final Hardening & Release Readiness Report
 
-- **Date:** 2026-12-17
-- **Current GitHub `main`:** `965cfb2ea1b716a83516b999ab658453de024438` (PR `#4 — Final hardening` merged; `PARTSCOPE CI — Run #47 — SUCCESS`)
+- **Date:** 2026-12-18
+- **Latest Verified `main`:** `a9c63753f04dd93aaf9c64dd34a7096ed6168bfc` (PR `#4` + PR `#5` merged)
+- **Active Hardening Branch:** `quality/codegeist-winner-readiness` (uncommitted/branch verification candidate — Production `2.0.0` preserved intact)
 - **Deployed Production Baseline (`2.0.0`):** `57fc8cf2a6958b0ebcbe0af844935e16467e2119` (Production `2.0.0` preserved intact; hardening code not yet deployed)
 - **Forge App ID:** `ari:cloud:ecosystem::app/7b1ea5cb-2111-4071-9d7e-95794268dd2d`
 
@@ -11,7 +12,7 @@
 
 **Verdict:** **`READY WITH MINOR ISSUES (CONDITIONAL)`**
 
-All core backend engines, evidence completeness logic, privacy-minimized Rovo actions, human-gated Jira remediation flows, automated quality gates (`24` files, `133` tests, `0` TS/lint/Forge-lint errors on `main @ 965cfb2` via `PARTSCOPE CI — Run #47`), submission video/gallery assets, and Runs on Atlassian eligibility for Production `2.0.0` (`57fc8cf2`) are verified. Two pre-existing UX/contract risks discovered during audit (hardcoded `'PART'` project-key default without pre-proposal verification/correction, and stale `verifiedInSite: false` copy) are **merged into `main` (PR `#4`) and passing CI**, **but are not yet deployed to Forge** (`Production` remains `2.0.0`). Conditional approval assumes: (1) deploying and verifying the new live `GET /rest/api/3/project/{key}` + `updateProposalProject` flow in `development` if upgrading Production, and (2) running independent clean-tenant verification (`BLOCKED` in this workspace) on a second Jira site.
+All core backend engines, evidence completeness logic, privacy-minimized Rovo actions, human-gated Jira remediation flows, automated quality gates (`25` files, `138` tests on `quality/codegeist-winner-readiness`, `0` TS/lint/Forge-lint errors), submission video/gallery assets, and Runs on Atlassian eligibility for Production `2.0.0` (`57fc8cf2`) are verified. Remaining production `2.0.0` caveats (hardcoded `'PART'` default, stale `verifiedInSite: false` copy, missing `COMP-P-999B` for the `P-999` UI preset) are fixed in branch/development builds while Production `2.0.0` stays frozen. Conditional approval assumes running live Jira REST + browser smoke checks on the upgraded `development` deployment and running independent clean-tenant verification (`BLOCKED` in this workspace) on a second Jira site.
 
 ---
 

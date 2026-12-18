@@ -4,7 +4,7 @@ import {
 } from '../../engine/DependencyDatasetValidator';
 import type { DependencyDataset } from '../../shared/types';
 import { PartscopeError } from '../errors';
-import { SYNTHETIC_SEED_DATASET } from '../fixtures/syntheticSeed';
+import demoDataset from '../../../data/fixtures/p204-change-dataset.json';
 import type { StorageAdapter } from './StorageAdapter';
 
 const ACTIVE_DATASET_KEY = 'dataset:active';
@@ -19,7 +19,7 @@ export interface DatasetDiagnostics {
 export class GraphRepository {
   constructor(
     private readonly storage: StorageAdapter,
-    private readonly fallbackDataset: DependencyDataset = SYNTHETIC_SEED_DATASET,
+    private readonly fallbackDataset: DependencyDataset = demoDataset as DependencyDataset,
     private readonly validator: DependencyDatasetValidator = new DependencyDatasetValidator()
   ) {}
 

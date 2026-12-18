@@ -12,7 +12,8 @@
     {"id":"VAL-THERM-09","code":"VAL-THERM-09","name":"Thermal shock validation","type":"VALIDATION_PROCEDURE","revision":"3"},
     {"id":"VAL-LATCH-10","code":"VAL-LATCH-10","name":"Latch retention validation","type":"VALIDATION_PROCEDURE","revision":"1"},
     {"id":"QI-2026-07","code":"QI-2026-07","name":"Open latch fatigue investigation","type":"QUALITY_INVESTIGATION","revision":"Open"},
-    {"id":"COMP-P-999","code":"P-999","name":"Isolated bracket clip","type":"COMPONENT","revision":"A"}
+    {"id":"COMP-P-999","code":"P-999","name":"Isolated bracket clip","type":"COMPONENT","revision":"A"},
+    {"id":"COMP-P-999B","code":"P-999B","name":"Isolated bracket clip replacement","type":"COMPONENT","revision":"B","description":"Proposed replacement for isolated bracket clip P-999 (no-impact control)."}
   ],
   "dependencies": [
     {"id":"DEP-01","sourceId":"COMP-P-204","targetId":"COMP-H-410","relationType":"USED_IN","classification":"CONFIRMED","evidenceIds":["EV-BOM-101"]},

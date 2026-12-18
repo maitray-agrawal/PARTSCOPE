@@ -39,13 +39,13 @@ describe('Frontend/Backend Resolver Contracts & Health Diagnostics', () => {
     const healthy = await handlers[RESOLVER_OPERATIONS.GET_HEALTH]();
     expect(healthy.ok).toBe(true);
     expect(healthy.data?.storageReady).toBe(true);
-    expect(healthy.data?.activeDatasetId).toBe('partscope-synthetic-seed-v1');
+    expect(healthy.data?.activeDatasetId).toBe('partscope-p204-external-v1');
     expect(healthy.data?.activeDatasetVersion).toBe('1.0.0');
     expect(healthy.data?.datasetValidationStatus).toBe('VALID');
     expect(healthy.data?.datasetValidationErrorCount).toBe(0);
-    expect(healthy.data?.datasetNodeCount).toBe(10);
-    expect(healthy.data?.datasetDependencyCount).toBe(8);
-    expect(healthy.data?.datasetEvidenceCount).toBe(6);
+    expect(healthy.data?.datasetNodeCount).toBe(12);
+    expect(healthy.data?.datasetDependencyCount).toBe(9);
+    expect(healthy.data?.datasetEvidenceCount).toBe(7);
     expect(healthy.data?.rovoConfiguredInManifest).toBe(true);
     expect(healthy.data?.rovoAvailabilityMode).toBe('JIRA_RUNTIME_BRIDGE');
     expect(healthy.data).not.toHaveProperty('rovoVerifiedInSite');

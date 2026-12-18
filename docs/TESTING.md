@@ -16,11 +16,11 @@ forge lint              # Authenticated Forge manifest validation
 
 ---
 
-## 2. Test Suite Inventory (`24` Files · `133` Tests)
+## 2. Test Suite Inventory (`25` Files · `138` Tests)
 
 | Category | Files | Focus |
 |---|---|---|
-| **Engine & Validator** (`tests/backend/`) | `ImpactEngine.test.ts`, `EvidenceService.test.ts`, `DependencyDatasetValidator.test.ts`, `ComponentIntegrity.test.ts` | Bounded BFS, weakest-link rules, unresolved evidence synthesis, schema checks, ambiguity detection |
+| **Engine & Validator** (`tests/backend/`) | `ImpactEngine.test.ts`, `EvidenceService.test.ts`, `DependencyDatasetValidator.test.ts`, `ComponentIntegrity.test.ts`, `DeterministicEngineStress.test.ts` | Bounded BFS, weakest-link rules, unresolved evidence synthesis, schema checks, ambiguity detection, 15 stress scenarios & independent change results |
 | **Repositories, Jira & Remediation** (`tests/backend/`) | `Repositories.test.ts`, `JiraIntegrationService.test.ts`, `RemediationService.test.ts` | KVS transaction limits/rollback, ADF payloads, `GET /project/{key}`, `POST /search/jql` recovery, approval gates, pre-creation project updates, concurrency transparency |
 | **Resolvers & Rovo** (`tests/backend/`) | `ResolverWorkflow.test.ts`, `ResolverContract.test.ts`, `RovoIntegration.test.ts` | Full resolver workflow, `accountId` anti-spoofing, UI-to-backend op parity, Rovo privacy minimization & `JIRA_RUNTIME_BRIDGE` status |
 | **Integration & Contracts** | `tests/integration/P204Workflow.test.ts`, `tests/contract/FixtureIntegrationAcceptance.test.ts` | Multi-service workflow, crash recovery, external dataset activation |
