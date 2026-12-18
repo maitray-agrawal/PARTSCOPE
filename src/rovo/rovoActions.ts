@@ -4,13 +4,27 @@ import { RovoIntegrationService } from './RovoIntegrationService';
 export const ROVO_MAX_PAYLOAD_BYTES = 5 * 1024 * 1024;
 const MAX_ID_LENGTH = 128;
 
+const FRIENDLY_ROVO_INPUT_GUIDANCE =
+  'Please provide a valid PARTSCOPE engineering change or part identifier (read-only mode). Valid examples: "EC-P204-P204B", "P-204", "EC-P-204-P-204B", or a saved live Jira change ID (e.g. "EC-LIVE-PSQA-1").';
+
 export interface RovoActionPayload {
-  inputs?: {
-    changeId?: unknown;
-    evidenceId?: unknown;
-  };
+  inputs?: unknown;
+  payload?: unknown;
+  arguments?: unknown;
+  parameters?: unknown;
+  body?: unknown;
   changeId?: unknown;
+  change_id?: unknown;
+  targetChangeId?: unknown;
+  engineeringChangeId?: unknown;
+  id?: unknown;
+  change?: unknown;
+  partId?: unknown;
+  componentId?: unknown;
+  query?: unknown;
   evidenceId?: unknown;
+  evidence_id?: unknown;
+  evidence?: unknown;
   actionKey?: string;
   context?: {
     accountId?: string;
@@ -19,74 +33,138 @@ export interface RovoActionPayload {
   };
 }
 
-function assertPayloadObject(payload: unknown): RovoActionPayload {
-  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
-    throw new PartscopeError(
-      'VALIDATION_ERROR',
-      'Rovo action payload must be a JSON object.'
-    );
-  }
-  return payload as RovoActionPayload;
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
-function resolveActionInputs(payload: RovoActionPayload): {
-  changeId: unknown;
-  evidenceId: unknown;
-} {
-  if (
-    payload.inputs !== undefined &&
-    (!payload.inputs ||
-      typeof payload.inputs !== 'object' ||
-      Array.isArray(payload.inputs))
-  ) {
-    throw new PartscopeError(
-      'VALIDATION_ERROR',
-      'Rovo action inputs must be an object when provided.'
-    );
+function tryParseJsonRecord(raw: string): Record<string, unknown> | null {
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('{') || !trimmed.endsWith('}')) return null;
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    return isPlainRecord(parsed) ? parsed : null;
+  } catch {
+    return null;
   }
-  return {
-    changeId: payload.inputs?.changeId ?? payload.changeId,
-    evidenceId: payload.inputs?.evidenceId ?? payload.evidenceId,
-  };
+}
+
+function unwrapPayloadObject(payload: unknown, depth = 0): RovoActionPayload {
+  if (depth > 3) {
+    throw new PartscopeError('VALIDATION_ERROR', FRIENDLY_ROVO_INPUT_GUIDANCE);
+  }
+
+  if (typeof payload === 'string') {
+    const trimmed = payload.trim();
+    if (!trimmed) {
+      throw new PartscopeError('VALIDATION_ERROR', FRIENDLY_ROVO_INPUT_GUIDANCE);
+    }
+    const parsedObj = tryParseJsonRecord(trimmed);
+    if (parsedObj) {
+      return unwrapPayloadObject(parsedObj, depth + 1);
+    }
+    return { changeId: trimmed };
+  }
+
+  if (!isPlainRecord(payload)) {
+    throw new PartscopeError('VALIDATION_ERROR', FRIENDLY_ROVO_INPUT_GUIDANCE);
+  }
+
+  const typed = payload as RovoActionPayload;
+
+  for (const wrapperKey of [
+    'inputs',
+    'payload',
+    'arguments',
+    'parameters',
+    'body',
+  ] as const) {
+    const wrapped = typed[wrapperKey];
+    if (wrapped === undefined) continue;
+
+    if (typeof wrapped === 'string') {
+      const parsedWrapped = tryParseJsonRecord(wrapped);
+      if (parsedWrapped) {
+        return unwrapPayloadObject(parsedWrapped, depth + 1);
+      }
+      throw new PartscopeError('VALIDATION_ERROR', FRIENDLY_ROVO_INPUT_GUIDANCE);
+    }
+
+    if (!isPlainRecord(wrapped)) {
+      throw new PartscopeError('VALIDATION_ERROR', FRIENDLY_ROVO_INPUT_GUIDANCE);
+    }
+
+    const inner = unwrapPayloadObject(wrapped, depth + 1);
+    return {
+      ...typed,
+      ...inner,
+      context: typed.context ?? inner.context,
+      actionKey: typed.actionKey ?? inner.actionKey,
+    };
+  }
+
+  return typed;
+}
+
+function resolveActionInputs(payload: unknown): {
+  rawChangeId: unknown;
+  rawEvidenceId: unknown;
+  obj: RovoActionPayload;
+} {
+  const obj = unwrapPayloadObject(payload);
+  const rawChangeId =
+    obj.changeId ??
+    obj.change_id ??
+    obj.targetChangeId ??
+    obj.engineeringChangeId ??
+    obj.id ??
+    obj.change ??
+    obj.partId ??
+    obj.componentId ??
+    obj.query;
+
+  const rawEvidenceId = obj.evidenceId ?? obj.evidence_id ?? obj.evidence;
+
+  return { rawChangeId, rawEvidenceId, obj };
 }
 
 function extractChangeId(payload: unknown): string {
-  const obj = assertPayloadObject(payload);
-  const { changeId } = resolveActionInputs(obj);
-  if (typeof changeId !== 'string') {
+  const { rawChangeId } = resolveActionInputs(payload);
+
+  let normalized = '';
+  if (typeof rawChangeId === 'string') {
+    normalized = rawChangeId.trim();
+  } else if (typeof rawChangeId === 'number' && Number.isFinite(rawChangeId)) {
+    normalized = String(rawChangeId);
+  } else {
+    throw new PartscopeError('VALIDATION_ERROR', FRIENDLY_ROVO_INPUT_GUIDANCE);
+  }
+
+  if (!normalized) {
+    throw new PartscopeError('VALIDATION_ERROR', FRIENDLY_ROVO_INPUT_GUIDANCE);
+  }
+
+  if (normalized.length > MAX_ID_LENGTH) {
     throw new PartscopeError(
       'VALIDATION_ERROR',
-      'changeId input is required and must be a non-empty string.'
+      `Input exceeds maximum length of ${MAX_ID_LENGTH} characters. ${FRIENDLY_ROVO_INPUT_GUIDANCE}`
     );
   }
-  const trimmed = changeId.trim();
-  if (!trimmed) {
-    throw new PartscopeError(
-      'VALIDATION_ERROR',
-      'changeId input cannot be empty.'
-    );
-  }
-  if (trimmed.length > MAX_ID_LENGTH) {
-    throw new PartscopeError(
-      'VALIDATION_ERROR',
-      `changeId exceeds maximum length of ${MAX_ID_LENGTH} characters.`
-    );
-  }
-  return trimmed;
+
+  return normalized;
 }
 
-function extractOptionalEvidenceId(payload: RovoActionPayload): string | undefined {
-  const { evidenceId } = resolveActionInputs(payload);
-  if (evidenceId === undefined || evidenceId === null) {
+function extractOptionalEvidenceId(payload: unknown): string | undefined {
+  const { rawEvidenceId } = resolveActionInputs(payload);
+  if (rawEvidenceId === undefined || rawEvidenceId === null) {
     return undefined;
   }
-  if (typeof evidenceId !== 'string') {
+  if (typeof rawEvidenceId !== 'string') {
     throw new PartscopeError(
       'VALIDATION_ERROR',
-      'evidenceId must be a string when provided.'
+      'evidenceId must be a text string when provided (e.g. "EV-CONFLICT-401" or "EV-UNRESOLVED-701").'
     );
   }
-  const trimmed = evidenceId.trim();
+  const trimmed = rawEvidenceId.trim();
   if (!trimmed) {
     return undefined;
   }
@@ -97,6 +175,18 @@ function extractOptionalEvidenceId(payload: RovoActionPayload): string | undefin
     );
   }
   return trimmed;
+}
+
+function safeRovoErrorResponse(err: unknown) {
+  if (err instanceof PartscopeError) {
+    return errorResponse(err);
+  }
+  return errorResponse(
+    new PartscopeError(
+      'INTERNAL_ERROR',
+      'PARTSCOPE Change Analyst could not complete this read-only lookup cleanly. Verify storage readiness or open PARTSCOPE in Jira.'
+    )
+  );
 }
 
 function enforceRovoPayloadSize<T>(data: T): T {
@@ -122,7 +212,7 @@ export function createRovoActionHandlers(rovoService: RovoIntegrationService) {
       );
       return okResponse(result);
     } catch (err) {
-      return errorResponse(err);
+      return safeRovoErrorResponse(err);
     }
   };
 
@@ -131,7 +221,7 @@ export function createRovoActionHandlers(rovoService: RovoIntegrationService) {
     _context?: Record<string, unknown>
   ) => {
     try {
-      const obj = assertPayloadObject(payload);
+      const { obj } = resolveActionInputs(payload);
       const changeId = extractChangeId(obj);
       const evidenceId = extractOptionalEvidenceId(obj);
       const result = enforceRovoPayloadSize(
@@ -139,7 +229,7 @@ export function createRovoActionHandlers(rovoService: RovoIntegrationService) {
       );
       return okResponse(result);
     } catch (err) {
-      return errorResponse(err);
+      return safeRovoErrorResponse(err);
     }
   };
 
@@ -154,7 +244,7 @@ export function createRovoActionHandlers(rovoService: RovoIntegrationService) {
       );
       return okResponse(result);
     } catch (err) {
-      return errorResponse(err);
+      return safeRovoErrorResponse(err);
     }
   };
 
@@ -173,8 +263,7 @@ export function createRovoActionHandler(rovoService: RovoIntegrationService) {
     context?: { accountId?: string; actionKey?: string; moduleKey?: string }
   ) {
     try {
-      const obj = assertPayloadObject(payload);
-      const { evidenceId } = resolveActionInputs(obj);
+      const { obj, rawEvidenceId } = resolveActionInputs(payload);
       const actionKey =
         context?.actionKey ??
         context?.moduleKey ??
@@ -182,7 +271,7 @@ export function createRovoActionHandler(rovoService: RovoIntegrationService) {
         obj?.context?.moduleKey ??
         obj?.actionKey;
 
-      if (actionKey === 'get-evidence-details' || evidenceId !== undefined) {
+      if (actionKey === 'get-evidence-details' || rawEvidenceId !== undefined) {
         return handlers.getEvidence(obj, context);
       }
       if (actionKey === 'get-remediation-summary') {
@@ -190,7 +279,7 @@ export function createRovoActionHandler(rovoService: RovoIntegrationService) {
       }
       return handlers.getAssessment(obj, context);
     } catch (err) {
-      return errorResponse(err);
+      return safeRovoErrorResponse(err);
     }
   };
 }

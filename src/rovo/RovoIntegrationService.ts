@@ -183,10 +183,11 @@ function matchCanonicalDemoColdStart(query: string): CanonicalDemoAliasMatch | n
 
   const compact = normalizeCompactIdentifier(trimmed);
 
-  // Explicit P-204 -> P-204B aliases and canonical starter prompts from manifest.yml
+  // Explicit P-204 -> P-204B aliases, numeric 204 shorthand, and canonical starters
   if (
     compact === 'ECP204P204B' ||
     compact === 'P204' ||
+    compact === '204' ||
     compact === 'COMPP204' ||
     compact === 'SCN20260419' ||
     compact === 'PCN2026204BNEW' ||
@@ -204,6 +205,7 @@ function matchCanonicalDemoColdStart(query: string): CanonicalDemoAliasMatch | n
   if (
     compact === 'ECP999P999B' ||
     compact === 'P999' ||
+    compact === '999' ||
     compact === 'COMPP999' ||
     compact === 'PCN2026999BNEW'
   ) {
@@ -279,15 +281,19 @@ export class RovoIntegrationService {
       }
     }
 
-    // Tier 2: Unambiguous changeReference, oldComponentId, or Jira issue key match
+    // Tier 2: Unambiguous changeReference, oldComponentId, numeric part suffix, or Jira key match
     const refOrPartCandidates = allChanges.filter((c) => {
       const oldBare = c.oldComponentId.replace(/^JIRA-|^PART-|^JCOMP-/i, '');
+      const numericMatches =
+        /^\d{2,6}$/.test(upperQuery) &&
+        oldBare.replace(/^[A-Z]+-?/i, '').toUpperCase() === upperQuery;
       return (
         c.changeReference.toUpperCase() === upperQuery ||
         c.oldComponentId.toUpperCase() === upperQuery ||
         oldBare.toUpperCase() === upperQuery ||
         normalizeCompactIdentifier(oldBare) === compactQuery ||
-        normalizeCompactIdentifier(c.changeReference) === compactQuery
+        normalizeCompactIdentifier(c.changeReference) === compactQuery ||
+        numericMatches
       );
     });
 
@@ -401,12 +407,12 @@ export class RovoIntegrationService {
       const summary = `${originPrefix} Change ${resolvedAssessment.changeId}: ${matchingEvidence.length} matching evidence record(s) (${gapSummary.conflicting} CONFLICTING, ${gapSummary.missing} MISSING, ${gapSummary.outdated} OUTDATED, ${gapSummary.current} CURRENT).`;
 
       return {
+        summary,
         changeId: resolvedAssessment.changeId,
         mode,
         ...(resolvedAssessment.projectKey
           ? { projectKey: resolvedAssessment.projectKey }
           : {}),
-        summary,
         requestedEvidenceId: evidenceId ?? null,
         evidenceFound: matchingEvidence.length > 0,
         evidence: bounded,
@@ -454,12 +460,12 @@ export class RovoIntegrationService {
         : `${modeLabel} Change ${resolvedAssessment.changeId}: impact analysis exists, no remediation proposal created yet.`;
 
     return {
+      summary,
       changeId: resolvedAssessment.changeId,
       mode,
       ...(resolvedAssessment.projectKey
         ? { projectKey: resolvedAssessment.projectKey }
         : {}),
-      summary,
       remediationSummary,
       guardrails: [...ROVO_GUARDRAILS],
     };
@@ -566,15 +572,10 @@ export class RovoIntegrationService {
         : undefined;
 
       return {
-        available: true,
-        manifestConfigured: true,
-        runtimeAvailabilityMode: 'JIRA_RUNTIME_BRIDGE',
-        statusMessage:
-          'Rovo agent and read-only GET actions are configured in manifest.yml. Rovo availability is checked by the Jira runtime (rovo.isEnabled()) and depends on tenant entitlement.',
+        summary,
         changeId: assessment.changeId,
         mode,
         ...(assessment.projectKey ? { projectKey: assessment.projectKey } : {}),
-        summary,
         confirmedFindingsCount: byClassification.CONFIRMED,
         potentialFindingsCount: byClassification.POTENTIAL,
         unknownFindingsCount: byClassification.UNKNOWN,
@@ -594,6 +595,11 @@ export class RovoIntegrationService {
         totalAvailableCount,
         ...(truncationNotice ? { truncationNotice } : {}),
         guardrails: [...ROVO_GUARDRAILS],
+        available: true,
+        manifestConfigured: true,
+        runtimeAvailabilityMode: 'JIRA_RUNTIME_BRIDGE',
+        statusMessage:
+          'Rovo agent and read-only GET actions are configured in manifest.yml. Rovo availability is checked by the Jira runtime (rovo.isEnabled()) and depends on tenant entitlement.',
       };
     };
 

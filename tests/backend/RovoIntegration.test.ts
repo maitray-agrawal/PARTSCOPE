@@ -370,7 +370,8 @@ describe('Rovo Read-Only Integration & Privacy', () => {
       null,
       undefined,
       [],
-      'EC-P204-P204B',
+      true,
+      Number.NaN,
       {},
       { changeId: '   ' },
       { changeId: 'X'.repeat(200) },
@@ -379,6 +380,8 @@ describe('Rovo Read-Only Integration & Privacy', () => {
       const errRes = (await handlers.getAssessment(badPayload)) as ApiResponse<unknown>;
       expect(errRes.ok).toBe(false);
       expect(errRes.error?.code).toBe('VALIDATION_ERROR');
+      expect(errRes.error?.message).toContain('EC-P204-P204B');
+      expect(errRes.error?.message).not.toMatch(/TypeError|at\s+\w+\s+\(/);
     }
 
     const badEvType = (await handlers.getEvidence({
@@ -812,5 +815,96 @@ describe('Rovo Read-Only Integration & Privacy', () => {
     expect(remRes.data?.mode).toBe('LIVE');
     expect(remRes.data?.projectKey).toBe('MASS');
     expect(remRes.data?.summary).toContain('[LIVE Jira project MASS]');
+  });
+
+  it('Task-2a/2b: normalizes all plausible Rovo input shapes, puts summary first, and guarantees deterministic deep-equal responses across repeated calls', async () => {
+    const storage = new InMemoryStorageAdapter();
+    let setCalls = 0;
+    const trackingStorage: StorageAdapter = {
+      get: storage.get.bind(storage),
+      set: async (k, v) => {
+        setCalls += 1;
+        return storage.set(k, v);
+      },
+      delete: storage.delete.bind(storage),
+      queryPrefix: storage.queryPrefix.bind(storage),
+      transact: storage.transact.bind(storage),
+    };
+    const container = createPartscopeContainer(trackingStorage, unusedJira);
+    const unified = createRovoActionHandler(container.rovoService);
+    const handlers = createRovoActionHandlers(container.rovoService);
+
+    // Cold-start input shapes covering plain string, JSON string, wrappers, casing/underscores, whitespace, and numeric IDs
+    const acceptedShapes: unknown[] = [
+      'EC-P204-P204B',
+      '  p - 204  ',
+      '{"changeId":"EC-P204-P204B"}',
+      { inputs: { changeId: '  ec _ p204 - p204b  ' } },
+      { payload: { change_id: 'EC-P204-P204B' } },
+      { arguments: { query: 'P-204' } },
+      { parameters: { targetChangeId: 'EC-P-204-P-204B' } },
+      { body: '{"id":"P-204"}' },
+      { changeId: 204 },
+      { changeId: '204', evidenceId: null },
+      { changeId: 'P-204', evidenceId: '   ' },
+    ];
+
+    for (const shape of acceptedShapes) {
+      const res = (await handlers.getAssessment(shape)) as ApiResponse<RovoContextInvestigation>;
+      expect(res.ok, `Expected accepted shape: ${JSON.stringify(shape)}`).toBe(true);
+      expect(res.data?.changeId).toBe('EC-P-204-P-204B');
+      expect(res.data?.mode).toBe('DEMO');
+      expect(Object.keys(res.data!)[0]).toBe('summary');
+    }
+
+    // Missing optional fields / blank evidenceId handled gracefully
+    const evBlank = (await unified(
+      { inputs: { changeId: 'EC-P204-P204B', evidence_id: '  ' } },
+      { actionKey: 'get-evidence-details' }
+    )) as ApiResponse<RovoEvidenceActionResponse>;
+    expect(evBlank.ok).toBe(true);
+    expect(Object.keys(evBlank.data!)[0]).toBe('summary');
+    expect(evBlank.data?.requestedEvidenceId).toBeNull();
+    expect(evBlank.data?.evidence.length).toBeGreaterThanOrEqual(4);
+
+    // Determinism across repeated calls for all 3 actions (cold-start DEMO)
+    const ctx1 = await unified({ inputs: { changeId: 'EC-P204-P204B' } }, { actionKey: 'get-assessment-context' });
+    const ctx2 = await unified({ inputs: { changeId: 'EC-P204-P204B' } }, { actionKey: 'get-assessment-context' });
+    expect(ctx1).toEqual(ctx2);
+
+    const ev1 = await unified({ inputs: { changeId: 'EC-P204-P204B' } }, { actionKey: 'get-evidence-details' });
+    const ev2 = await unified({ inputs: { changeId: 'EC-P204-P204B' } }, { actionKey: 'get-evidence-details' });
+    expect(ev1).toEqual(ev2);
+
+    const rem1 = (await unified({ inputs: { changeId: 'EC-P204-P204B' } }, { actionKey: 'get-remediation-summary' })) as ApiResponse<RovoRemediationActionResponse>;
+    const rem2 = await unified({ inputs: { changeId: 'EC-P204-P204B' } }, { actionKey: 'get-remediation-summary' });
+    expect(rem1).toEqual(rem2);
+    expect(Object.keys(rem1.data!)[0]).toBe('summary');
+
+    // Cold-start performed ZERO storage writes
+    expect(setCalls).toBe(0);
+
+    // Verify internal errors in storage never leak stack traces or internal errors to Rovo callers
+    const secretThrowStorage: StorageAdapter = {
+      get: async () => {
+        throw new Error('SECRET_TOKEN_OR_STACK: KVS driver failure at line 99');
+      },
+      set: async () => {},
+      delete: async () => {},
+      queryPrefix: async () => {
+        throw new Error('SECRET_TOKEN_OR_STACK: query failure');
+      },
+      transact: async () => {},
+    };
+    const errContainer = createPartscopeContainer(secretThrowStorage, unusedJira);
+    const errUnified = createRovoActionHandler(errContainer.rovoService);
+    const safeErr = (await errUnified(
+      { inputs: { changeId: 'EC-P204-P204B' } },
+      { actionKey: 'get-assessment-context' }
+    )) as ApiResponse<unknown>;
+    expect(safeErr.ok).toBe(false);
+    expect(safeErr.error?.code).toBe('INTERNAL_ERROR');
+    expect(safeErr.error?.message).not.toContain('SECRET_TOKEN_OR_STACK');
+    expect(safeErr.error?.message).toContain('read-only lookup');
   });
 });
