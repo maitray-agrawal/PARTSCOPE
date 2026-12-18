@@ -92,6 +92,13 @@ const DEFAULT_MAX_RETRIES = 3;
 const DEFAULT_BASE_RETRY_DELAY_MS = 250;
 const MAX_RETRY_WAIT_MS = 5000;
 
+export function escapeJqlString(value: string): string {
+  return value
+    .replace(/[\r\n\0]/g, ' ')
+    .replace(/\\/g, '\\\\')
+    .replace(/"/g, '\\"');
+}
+
 export function formatJiraLabel(raw: string): string {
   return raw
     .trim()
@@ -274,7 +281,8 @@ export class JiraIntegrationService implements JiraClient {
       headers: Record<string, string>;
       body?: string;
     },
-    operationLabel: string
+    operationLabel: string,
+    mode: 'IDEMPOTENT_READ' | 'RATE_LIMIT_ONLY' = 'IDEMPOTENT_READ'
   ): Promise<JiraHttpResponse> {
     let lastError: unknown;
     for (let attempt = 0; attempt <= this.maxRetries; attempt += 1) {
@@ -283,7 +291,8 @@ export class JiraIntegrationService implements JiraClient {
         response = await this.executeRequest(path, init);
       } catch (err) {
         lastError = err;
-        if (attempt < this.maxRetries) {
+        // Never retry ambiguous network failures on non-idempotent POST createIssue.
+        if (mode === 'IDEMPOTENT_READ' && attempt < this.maxRetries) {
           await this.delayFn(this.baseRetryDelayMs * Math.pow(2, attempt));
           continue;
         }
@@ -295,10 +304,12 @@ export class JiraIntegrationService implements JiraClient {
       }
 
       const retryable =
-        response.status === 429 ||
-        response.status === 502 ||
-        response.status === 503 ||
-        response.status === 504;
+        mode === 'RATE_LIMIT_ONLY'
+          ? response.status === 429
+          : response.status === 429 ||
+            response.status === 502 ||
+            response.status === 503 ||
+            response.status === 504;
 
       if (retryable && attempt < this.maxRetries) {
         const waitMs = parseRetryDelayMs(response, attempt, this.baseRetryDelayMs);
@@ -364,23 +375,19 @@ export class JiraIntegrationService implements JiraClient {
       },
     };
 
-    let response: JiraHttpResponse;
-    try {
-      response = await this.executeRequest(route`/rest/api/3/issue`, {
+    const response = await this.requestWithRetry(
+      route`/rest/api/3/issue`,
+      {
         method: 'POST',
         headers: {
           Accept: 'application/json',
           'Content-Type': 'application/json',
         },
         body: JSON.stringify(payload),
-      });
-    } catch (error) {
-      throw new PartscopeError(
-        'JIRA_API_ERROR',
-        'Network or runtime failure calling Jira REST API.',
-        { cause: error instanceof Error ? error.message : String(error) }
-      );
-    }
+      },
+      'calling Jira REST API',
+      'RATE_LIMIT_ONLY'
+    );
 
     if (!response.ok) {
       let bodySnippet = '';
@@ -453,28 +460,23 @@ export class JiraIntegrationService implements JiraClient {
     const validatedLabel = validateCorrelationLabel(label);
 
     const payload = {
-      jql: `project = "${validatedProjectKey}" AND labels = "${validatedLabel}"`,
+      jql: `project = "${escapeJqlString(validatedProjectKey)}" AND labels = "${escapeJqlString(validatedLabel)}"`,
       maxResults: SEARCH_MAX_RESULTS,
       fields: ['summary', 'labels', 'project'],
     };
 
-    let response: JiraHttpResponse;
-    try {
-      response = await this.executeRequest(route`/rest/api/3/search/jql`, {
+    const response = await this.requestWithRetry(
+      route`/rest/api/3/search/jql`,
+      {
         method: 'POST',
         headers: {
           Accept: 'application/json',
           'Content-Type': 'application/json',
         },
         body: JSON.stringify(payload),
-      });
-    } catch (error) {
-      throw new PartscopeError(
-        'JIRA_API_ERROR',
-        'Network or runtime failure searching Jira REST API.',
-        { cause: error instanceof Error ? error.message : String(error) }
-      );
-    }
+      },
+      'searching Jira REST API'
+    );
 
     if (!response.ok) {
       let bodySnippet = '';
@@ -603,24 +605,16 @@ export class JiraIntegrationService implements JiraClient {
   public async verifyProject(projectKey: string): Promise<JiraProjectSummary> {
     const validatedProjectKey = validateProjectKey(projectKey);
 
-    let response: JiraHttpResponse;
-    try {
-      response = await this.executeRequest(
-        route`/rest/api/3/project/${validatedProjectKey}`,
-        {
-          method: 'GET',
-          headers: {
-            Accept: 'application/json',
-          },
-        }
-      );
-    } catch (error) {
-      throw new PartscopeError(
-        'JIRA_API_ERROR',
-        `Network or runtime failure verifying Jira project "${validatedProjectKey}".`,
-        { cause: error instanceof Error ? error.message : String(error) }
-      );
-    }
+    const response = await this.requestWithRetry(
+      route`/rest/api/3/project/${validatedProjectKey}`,
+      {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+        },
+      },
+      `verifying Jira project "${validatedProjectKey}"`
+    );
 
     if (!response.ok) {
       let bodySnippet = '';
@@ -811,7 +805,7 @@ export class JiraIntegrationService implements JiraClient {
       const pageMaxResults = Math.min(LIVE_ISSUE_PAGE_SIZE, remaining);
 
       const payload: Record<string, unknown> = {
-        jql: `project = "${validatedProjectKey}" ORDER BY updated DESC`,
+        jql: `project = "${escapeJqlString(validatedProjectKey)}" ORDER BY updated DESC`,
         maxResults: pageMaxResults,
         fields: [
           'summary',

@@ -1,6 +1,7 @@
 import { route } from '@forge/api';
 import { describe, expect, it } from 'vitest';
 import {
+  escapeJqlString,
   formatJiraLabel,
   JiraIntegrationService,
   type JiraHttpResponse,
@@ -377,11 +378,130 @@ describe('JiraIntegrationService', () => {
       });
     }
 
-    const netErrSvc = new JiraIntegrationService(async () => {
-      throw new Error('ENETUNREACH');
-    });
+    const netErrSvc = new JiraIntegrationService(
+      async () => {
+        throw new Error('ENETUNREACH');
+      },
+      { delayFn: async () => {} }
+    );
     await expect(netErrSvc.verifyProject('PSQA')).rejects.toMatchObject({
       code: 'JIRA_API_ERROR',
     });
+  });
+
+  it('Task-5: escapes JQL strings, retries 429/5xx on reads, and retries ONLY 429 (never 5xx/network) on createIssue', async () => {
+    // 1. escapeJqlString escapes quotes, backslashes, and control newlines safely
+    expect(escapeJqlString('foo"bar\\baz\nline\r\0')).toBe(
+      'foo\\"bar\\\\baz line  '
+    );
+
+    // 2. verifyProject & findIssuesByLabel retry 429 and transient 5xx cleanly
+    const waitedRead: number[] = [];
+    let verifyAttempts = 0;
+    let searchAttempts = 0;
+    const retryReadSvc = new JiraIntegrationService(
+      async (path) => {
+        const p =
+          typeof (path as { value?: unknown })?.value === 'string'
+            ? ((path as { value: string }).value)
+            : String(path);
+        if (p.includes('/rest/api/3/project/')) {
+          verifyAttempts += 1;
+          if (verifyAttempts === 1) {
+            return jsonResponse(429, 'Rate limit', false);
+          }
+          return jsonResponse(200, { id: '10', key: 'KAN', name: 'Kanban' });
+        }
+        searchAttempts += 1;
+        if (searchAttempts === 1) {
+          return jsonResponse(503, 'Upstream unavailable', false);
+        }
+        return jsonResponse(200, { issues: [] });
+      },
+      {
+        delayFn: async (ms) => {
+          waitedRead.push(ms);
+        },
+        baseRetryDelayMs: 50,
+      }
+    );
+
+    expect((await retryReadSvc.verifyProject('KAN')).key).toBe('KAN');
+    expect(verifyAttempts).toBe(2);
+    expect(await retryReadSvc.findIssuesByLabel('KAN', 'partscope-task-t1')).toEqual([]);
+    expect(searchAttempts).toBe(2);
+    expect(waitedRead).toEqual([50, 50]);
+
+    // 3. createIssue retries ONLY HTTP 429 cleanly without duplicating issues
+    let create429Calls = 0;
+    const waitedCreate: number[] = [];
+    const create429Svc = new JiraIntegrationService(
+      async () => {
+        create429Calls += 1;
+        if (create429Calls === 1) {
+          return {
+            ok: false,
+            status: 429,
+            headers: { get: (h: string) => (h === 'Retry-After' ? '1' : null) },
+            text: async () => 'Rate limited',
+            json: async () => ({}),
+          };
+        }
+        return jsonResponse(201, { id: '501', key: 'KAN-501' });
+      },
+      {
+        delayFn: async (ms) => {
+          waitedCreate.push(ms);
+        },
+      }
+    );
+    const createdAfter429 = await create429Svc.createIssue({
+      projectKey: 'KAN',
+      summary: 'Retry 429 once',
+      description: 'Valid description',
+      issueType: 'Task',
+    });
+    expect(createdAfter429.key).toBe('KAN-501');
+    expect(create429Calls).toBe(2);
+    expect(waitedCreate).toEqual([1000]);
+
+    // 4. createIssue MUST NEVER retry 502/503/504 or network errors (zero duplicate issue guarantee)
+    for (const status of [500, 502, 503, 504]) {
+      let calls = 0;
+      const post5xxSvc = new JiraIntegrationService(
+        async () => {
+          calls += 1;
+          return jsonResponse(status, 'Server timeout', false);
+        },
+        { delayFn: async () => {} }
+      );
+      await expect(
+        post5xxSvc.createIssue({
+          projectKey: 'KAN',
+          summary: 'No duplicate on 5xx',
+          description: 'Valid description',
+          issueType: 'Task',
+        })
+      ).rejects.toMatchObject({ code: 'JIRA_API_ERROR' });
+      expect(calls).toBe(1);
+    }
+
+    let netCalls = 0;
+    const postNetErrSvc = new JiraIntegrationService(
+      async () => {
+        netCalls += 1;
+        throw new Error('ECONNRESET');
+      },
+      { delayFn: async () => {} }
+    );
+    await expect(
+      postNetErrSvc.createIssue({
+        projectKey: 'KAN',
+        summary: 'No duplicate on socket reset',
+        description: 'Valid description',
+        issueType: 'Task',
+      })
+    ).rejects.toMatchObject({ code: 'JIRA_API_ERROR' });
+    expect(netCalls).toBe(1);
   });
 });
