@@ -1,8 +1,8 @@
 # PARTSCOPE — Release & Verification Report
 
-- **Date:** December 18, 2026 (IST)
-- **Branch:** `quality/codegeist-winner-readiness`
-- **Base Commit Before Upgrade:** `c76e71e` (source base `1bb0ccf`, `main @ a9c6375`)
+- **Date:** December 19, 2026 (IST)
+- **Branch:** `main`
+- **Base Commit Before Overnight Upgrade:** `a9c6375` (tag `pre-overnight-main`, manifest base `c76e71e`; backup `quality/codegeist-winner-readiness` @ `e72bd70` untouched)
 - **Forge App ID:** `ari:cloud:ecosystem::app/7b1ea5cb-2111-4071-9d7e-95794268dd2d`
 - **Manifest Diff vs. Base (`c76e71e`):** `0` changes (`manifest.yml`, Rovo agent key/prompt/actions, scopes, and egress untouched)
 
@@ -10,7 +10,7 @@
 
 ## 1. Automated Verification Summary (Observed Runs)
 
-All checks ran cleanly on the final code build before deploying `v2.12.0` to Forge `development`:
+All checks ran cleanly on the final code build (`a6d4f24` / `d1c1cc0`) before deploying **`v2.13.0`** to Forge `development`:
 
 | Check / Command | Status | Observed Result & Scope |
 |---|---|---|
@@ -18,10 +18,10 @@ All checks ran cleanly on the final code build before deploying `v2.12.0` to For
 | `npm run typecheck` (`tsc --noEmit`) | **PASS** | `0` TypeScript errors (backend, engine, rovo, shared) |
 | `npm run typecheck:ui` | **PASS** | `0` TypeScript errors (React 19 Custom UI + frontend tests) |
 | `npm run lint` (`eslint src tests`) | **PASS** | `0` errors, `0` warnings |
-| `npm test -- --coverage` (`vitest run --coverage`) | **PASS (mocked)** | **27/27 files · 152/152 tests passed · 0 failed · 0 skipped** (**83.66% Stmts · 81.54% Branch · 86.98% Funcs · 83.66% Lines**) |
+| `npm test -- --coverage` (`vitest run --coverage`) | **PASS (mocked)** | **28/28 files · 165/165 tests passed · 0 failed · 0 skipped** (**83.92% Stmts · 81.20% Branch · 87.45% Funcs · 83.92% Lines**) |
 | `npm run build` (`tsc -p tsconfig.build.json` + `vite build`) | **PASS** | Built backend + UI bundle (`268 modules transformed`, `0` errors) |
 | `forge lint -e development` | **PASS** | `No issues found.` (`@forge/cli@16.1.0`) |
-| `forge deploy -e development` | **PASS** | Deployed **`v2.12.0`** to `development` (`Runs on Atlassian` eligible; remote Rovo validator PASSED) |
+| `forge deploy -e development` | **PASS** | Deployed **`v2.13.0`** (`2026-12-18T18:32:23.681Z`) to `development` (`Runs on Atlassian` eligible; remote Rovo validator PASSED) |
 | `forge deploy list -e production` | **PASS** | Production remains untouched on **`v2.0.0`** (`2026-12-17T07:05:15.479Z`) |
 
 ---
@@ -63,40 +63,35 @@ Verified by [`tests/contract/FixtureIntegrationAcceptance.test.ts`](tests/contra
 | **`F-10` [P1]** | ASCII-only `DEFAULT_PART_NUMBER_REGEX` (`[A-Z0-9-]`) and `ChangeService.sanitizeIdPart` fail on non-ASCII Unicode letters or `/` / `.` / `_` delimiters in unlinked issue text | **Medium** | **DEFERRED (Task 5)**: Intentionally left as-is to protect release stability before Dec 21 freeze; limitation documented explicitly in `README.md` Known Limitations (users rely on explicit Jira `issuelinks` or custom regex) |
 | **`F-11` [P1]** | Legacy `SYNTHETIC_SEED_DATASET` (`syntheticSeed.ts`) omitted `P-999B` (while `p204-change-dataset.json` and `mockFixtures.ts` included it), and `RemediationService:334` still cited `PART` | **Medium** | **FIXED (`0734fa1` + Task 4)**: Replaced `PART` with `KAN`; added `COMP-P-999B` to `SYNTHETIC_SEED_DATASET`; unified presets via `DEMO_CHANGE_PRESETS` and verified across all datasets |
 | **`F-12` [P1]** | Stepper Step 1 turned green before scanning; `actionError` persisted across tabs; Decision Room showed developer text | **Low-Medium** | **FIXED (`0734fa1`)**: Accurate Step 1 completion, `actionError` cleared on navigation, product copy cleaned |
-| **`F-13` [P2]** | `mockService.test.ts` over-mocked and 6 critical paths untested: (1) multi-user KVS cache isolation, (2) multiple distinct analyses per project, (3) Unicode/punctuated part numbers in `LiveJiraGraphBuilder`, (4) Rovo >5 MB bounding + starter aliases + empty-store handling, (5) `Assessment` `< 240 KiB` KVS budget on 500 issues, (6) `DecisionRoom` project-key update + post-creation lock on a LIVE change | **Low-Medium** | **PARTIALLY ADDRESSED (4 of 6 added)**: Covered paths (1), (4), (5), and preset coverage; (3) deferred with `F-10`; (2) and (6) rely on underlying shared `ChangeService`/`DecisionRoom` unit tests without dedicated multi-analysis-per-project / LIVE-DecisionRoom cases |
+| **`F-13` [P2]** | `mockService.test.ts` over-mocked and 6 critical paths untested: (1) multi-user KVS cache isolation, (2) multiple distinct analyses per project, (3) Unicode/punctuated part numbers in `LiveJiraGraphBuilder`, (4) Rovo >5 MB bounding + starter aliases + empty-store handling, (5) `Assessment` `< 240 KiB` KVS budget on 500 issues, (6) `DecisionRoom` project-key update + post-creation lock on a LIVE change | **Low-Medium** | **ADDRESSED (5 of 6 covered; (3) deferred with `F-10`)**: Covered (1), (2), (4), (5), (6) across `LiveJiraMode.test.ts`, `RovoIntegration.test.ts`, `liveModeUi.test.tsx`, plus 9 seeder tests in `LiveSampleDataService.test.ts` (`e8ffded`, `a6d4f24`) |
 | **`F-14` [P2]** | Documentation sync (`README.md` stale branch note, `RELEASE_REPORT.md` refresh) & `A7` repository hygiene | **Low** | **FIXED**: `README.md`, `RELEASE_REPORT.md`, and dual submission packs synchronized cleanly |
 
 ---
 
 ## 5. Per-Suite Vitest Results (Mocked / Offline Unit, Contract & Integration Tests)
 
-Run command: `npm test -- --coverage` — **27/27 files · 152/152 tests passed · 0 failed · 0 skipped** (`83.66% Stmts · 81.54% Branch · 86.98% Funcs · 83.66% Lines`). All Jira REST, `@forge/kvs`, `@forge/bridge`, and DOM checks run against deterministic mocks / `InMemoryStorageAdapter` (`"mocked"`).
+Run command: `npm test -- --coverage` — **28/28 files · 165/165 tests passed · 0 failed · 0 skipped** (`83.92% Stmts · 81.20% Branch · 87.45% Funcs · 83.92% Lines`). All Jira REST, `@forge/kvs`, `@forge/bridge`, and DOM checks run against deterministic mocks / `InMemoryStorageAdapter` (`"mocked"`).
 
 | Test File | Tests | Outcome | Scope |
 |---|---:|---|---|
-| `tests/backend/RovoIntegration.test.ts` | 8 | **PASS (mocked Jira/KVS)** | Cold-start DEMO for all 3 `manifest.yml` starters (zero KVS writes/Jira calls), `NOT_FOUND` on LIVE keys, alias ambiguity `CONFLICT`, `<= 250 KB` priority bounding, citations, `accountId` stripping |
-| `tests/backend/LiveJiraMode.test.ts` | 6 | **PASS (mocked Jira/KVS)** | `F-03` caller-isolated cache & access re-check, `F-04` 500-issue `240 KiB` compaction, pagination, `401/403/404`, cycles, LIVE Rovo citations |
+| `tests/backend/RovoIntegration.test.ts` | 9 | **PASS (mocked Jira/KVS)** | Cold-start DEMO for all 3 `manifest.yml` starters (zero KVS writes/Jira calls), `summary`-first, plain/wrapped/numeric `204` inputs, determinism, `NOT_FOUND` on LIVE keys, `<= 250 KB` priority bounding, citations, `accountId` stripping |
+| `tests/backend/LiveJiraMode.test.ts` | 7 | **PASS (mocked Jira/KVS)** | `F-03` caller-isolated cache & access re-check, `F-04` 500-issue `240 KiB` compaction, multi-analysis per project, pagination, `401/403/404`, cycles, LIVE Rovo citations |
+| `tests/backend/LiveSampleDataService.test.ts` | 9 | **PASS (mocked Jira/KVS)** | Confirmation-gated idempotent LIVE sample seeder (`<= 12` cap), `404`/`403`, missing link types graceful skip, partial failure non-deletion, `429`-only `POST` retries, end-to-end Rovo `MISSING` gap |
 | `tests/backend/JiraIntegrationService.test.ts` | 6 | **PASS (mocked HTTP)** | `escapeJqlString`, `429`/`5xx` read backoff (`verifyProject`, `findIssuesByLabel`), `429`-only `createIssue` retry with zero duplicate POST retries on `5xx`/network failure |
 | `tests/contract/FixtureIntegrationAcceptance.test.ts` | 4 | **PASS** | Validated fixtures + every UI `DEMO_CHANGE_PRESET` verified against `p204-change-dataset.json`, `SYNTHETIC_SEED_DATASET`, and `MOCK_DEPENDENCY_DATASET` |
-| Remaining 23 suites (engine, remediation, resolver, workflow, benchmark, UI interaction/render) | 128 | **PASS (mocked where external)** | All 23 suites unchanged green (`0` skipped) |
+| Remaining 23 suites (engine, remediation, resolver, workflow, benchmark, UI interaction/render incl. `liveModeUi.test.tsx`) | 130 | **PASS (mocked where external)** | All 23 suites unchanged green (`0` skipped) |
 
 ---
 
-## 6. Live-Site Acceptance Results & Exact Manual Smoke Script (`v2.12.0` vs. `v2.0.0`)
+## 6. Live-Site Acceptance Results & Exact Manual Smoke Script (`v2.13.0` vs. `v2.0.0`)
 
 | Environment | Version | Status | Live Smoke Result & Evidence |
 |---|---|---|---|
-| **Forge `development`** (`one-atlas-euxm.atlassian.net`) | **`2.12.0`** | Deployed (`Runs on Atlassian` eligible, `Up-to-date`) | **NOT TESTED** — No automated browser session was used (`do not use browser subagent`). Execute the manual script below before promoting. |
+| **Forge `development`** (`one-atlas-euxm.atlassian.net`) | **`2.13.0`** | Deployed (`2026-12-18T18:32:23.681Z`, `Runs on Atlassian` eligible, `Up-to-date`) | **NOT TESTED** — No automated browser session ran (`do not use browser subagent`). Execute [`MANUAL_ACCEPTANCE.md`](MANUAL_ACCEPTANCE.md) before promoting. |
 | **Forge `production`** | **`2.0.0`** | **Untouched** (baseline `57fc8cf2`) | Previously verified live baseline (`DEMO` `P-204 → P-204B`). Remains active until explicit promotion decision. |
 
-### Exact 7-Step Manual Verification Script (`one-atlas-euxm.atlassian.net`, Dev `v2.12.0`)
-1. **Verify Cold-Start Rovo FIRST (before opening PARTSCOPE UI):** Open **Ask Rovo → PARTSCOPE Change Analyst** in Jira and click starter `"Summarize affected vehicle variants and specs for change EC-P204-P204B."` (and test starter 2 `"What evidence gaps or conflicts exist for P-204?"`). Expect real `8`-finding / `4`-gap answer marked `[DEMO seeded dataset] [computed on request, not saved]` — and ZERO Jira issues created.
-2. **Verify App Load & Console:** Open **Apps → PARTSCOPE** (`jira:globalPage`), open Chrome DevTools Console + Network, and verify the `LIVE Jira Project` / `DEMO (Seeded Data)` toggle and 4-step bar render with zero uncaught errors or HTTP 500s.
-3. **Verify `LIVE` Project Scan (`PSQA`):** In `LIVE Jira Project` mode, pick `PSQA`, click **`Scan Jira project`**, verify candidate chips + any warnings load cleanly, click a candidate, register, and click **`Run impact analysis`**. Confirm **Impact Summary** (`Needs human review first`), `CONFIRMED`/`POTENTIAL`/`UNKNOWN` distinctions, and clickable `/browse/PSQA-...` Jira links.
-4. **Verify Project Switching (`F-07`):** Switch `#live-project-select` to another accessible project without refreshing — verify prior `PSQA` scan banner and selected component ID clear cleanly.
-5. **Verify `DEMO` & Cockpit Isolation (`F-08` / `P-999B`):** Switch to **`DEMO (Seeded Data)`**, confirm **Engineering Cockpit** hides `PSQA` LIVE counts, test both **`Fill P-204 → P-204B example`** (`8` findings) and **`Fill P-999 → P-999B (no-impact) example`** (`0` findings).
-6. **Verify `LIVE` Rovo & Human Gate (`Decision Room`):** Return to `PSQA` change → open **Decision Room** → verify target Jira project key accepts `PSQA` (no `PART` prefill) → click **`Preview Rovo Context`** → optionally ask **PARTSCOPE Change Analyst** about the `PSQA` change ID. Propose tasks and stop before **`Create Jira Tasks`** unless you intentionally want a test ticket in `PSQA`.
-7. **Check Forge Runtime Logs:** Run `forge logs -e development -n 40` in terminal and verify zero uncaught `ERROR` stack traces or `STORAGE_ERROR` quota failures.
+### Exact Manual Verification Script
+See [`MANUAL_ACCEPTANCE.md`](MANUAL_ACCEPTANCE.md) (Checks 1–9 covering cold-start Rovo, DEMO presets, `PSQA` live scan, F-07/F-08 isolation, Task 3 confirmation-gated sample seeder, LIVE Rovo queries, Decision Room approval/key lock, permission-denied, and `forge logs -e development -n 40`).
 
 ---
 
