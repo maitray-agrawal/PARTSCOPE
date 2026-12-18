@@ -21,7 +21,7 @@ When a Tier-1/Tier-2 automotive supplier discontinues or revises a component—f
 
 PARTSCOPE runs inside Jira Cloud (`jira:globalPage` and `jira:projectPage`) using React 19 Custom UI, Node.js 22 Forge functions, `@forge/kvs`, Jira REST API v3, and a read-only `rovo:agent` (`partscope-change-analyst`). It separates two explicit operational modes cleanly:
 
-1. **`LIVE Jira Project` Mode *(branch `quality/codegeist-winner-readiness`)*:**
+1. **`LIVE Jira Project` Mode *(on `main`, pending `production` promotion)*:**
    - Lists accessible Jira projects and scans a chosen Jira project via cursor-paginated `POST /rest/api/3/search/jql` (`nextPageToken`, `500` issues default / up to `1,000` configurable) with HTTP `429` (`Retry-After`) backoff and **caller-isolated** TTL caching in `@forge/kvs` (`live-project:<KEY>:<sha256_caller_hash_16>`; bypassed automatically when `accountId` is absent).
    - Builds a project-isolated dependency graph across Jira **`issuelinks`** (`CONFIRMED`), external/unscanned issue links (`UNKNOWN`), and shared Jira **`components`**, **`labels`**, **`fixVersions`**, or configurable **part-number regex** mentions (`POTENTIAL`) up to configurable hop depth (`1–6`).
    - Re-verifies the caller's Jira project access (`GET /rest/api/3/project/{key}`) across persisted `LIVE` reads and remediation mutations so workspace-shared KVS records never leak across Jira permissions.
@@ -29,7 +29,7 @@ PARTSCOPE runs inside Jira Cloud (`jira:globalPage` and `jira:projectPage`) usin
    - Surfaces ranked human review priorities (**Impact Summary**) and serves priority-bounded (`<= 250 KB`, top `40` items inside Forge's `5 MB` Rovo limit) LIVE findings, URLs, and starter alias lookups (`EC-P204-P204B` ↔ `EC-P-204-P-204B`) through the three read-only Rovo `GET` actions.
 
 2. **`DEMO (Seeded Data)` Mode *(always clearly badged `DEMO`)*:**
-   - Bundles the schema-validated synthetic dataset `partscope-p204-external-v1` (`12` nodes on branch `quality/codegeist-winner-readiness`; `11` nodes in Production `v2.0.0`) so reviewers can immediately reproduce `P-204 → P-204B` (`8` findings, `4` evidence gaps including `EV-UNRESOLVED-701`) and `P-999 → P-999B` (`0`-impact check) without creating Jira tickets first.
+   - Bundles the schema-validated synthetic dataset `partscope-p204-external-v1` (`12` nodes on `main`; `11` nodes in Production `v2.0.0`) so reviewers can immediately reproduce `P-204 → P-204B` (`8` findings, `4` evidence gaps including `EV-UNRESOLVED-701`) and `P-999 → P-999B` (`0`-impact check) without creating Jira tickets first.
 
 **Non-negotiable engineering boundaries:**
 - Does **not** automatically approve engineering substitutions or certify vehicle safety.
@@ -45,7 +45,7 @@ PARTSCOPE runs inside Jira Cloud (`jira:globalPage` and `jira:projectPage`) usin
 |---|---|
 | **Guided 4-Step Flow & Shell** | Top-level **`LIVE Jira Project`** vs **`DEMO (Seeded Data)`** switcher, clickable 4-step workflow bar (`1 Select project` → `2 Choose changed part` → `3 Review findings` → `4 Approve & create Jira tasks`), plain-language UX, and collapsible **`Diagnostics`** panel for technical catalog/adapter details. |
 | **Engineering Cockpit** | Lists registered `LIVE` and `DEMO` changes with explicit mode/project badges, KPI rollups, assessment/gap summaries, and Jira issue keys. |
-| **Register Change & Live Scanner** | Lists accessible Jira projects, scans selected projects with `maxDepth` (`1–6`) and configurable part-number regex, offers one-click scanned issue/component/part candidates, and keeps `P-204 → P-204B` / `P-999 → P-999B` clearly badged under **`DEMO`**. |
+| **Register Change & Live Scanner** | Lists accessible Jira projects, scans selected projects with `maxDepth` (`1–6`) and configurable part-number regex, offers one-click scanned issue/component/part candidates, provides a confirmation-gated **`Create sample engineering data`** live sandbox seeder (`<= 12` labeled issues), and keeps `P-204 → P-204B` / `P-999 → P-999B` clearly badged under **`DEMO`**. |
 | **Impact Explorer** | Displays deterministic **Impact Summary** + ranked **"Needs human review first"** queue, interactive SVG dependency graph + accessible list view distinguishing `CONFIRMED` (solid green), `POTENTIAL` (dashed amber), and `UNKNOWN` (dotted slate), plus clickable Jira issue citations. |
 | **Evidence Matrix** | Lists every finding-to-evidence link, filters/sorts by `OUTDATED`, `MISSING`, `CONFLICTING`, `CURRENT`, renders clickable Jira issue links, and provides a read-only provenance drawer. |
 | **Decision Room** | Integrates `rovo.isEnabled()` runtime checks + read-only Rovo preview, validated target Jira project key entry/pre-creation editing, modal-confirmed human `APPROVE`/`REJECT`, and separate modal-confirmed Jira issue creation (`POST /rest/api/3/issue`) with idempotency keys and correlation-label crash recovery. |
@@ -148,6 +148,12 @@ https://developer.atlassian.com/console/install/7b1ea5cb-2111-4071-9d7e-95794268
 2. Select an accessible project, click **`Scan Jira project`** (up to `500` issues default / `1,000` configurable, per-caller isolated cache), pick a detected part or Jira issue, and click **`Register change`** → **`Run impact analysis`**.
 3. Inspect **Impact Summary** (**Needs human review first**), `CONFIRMED` / `POTENTIAL` / `UNKNOWN` dependency edges, and clickable `/browse/KEY` evidence citations.
 
+#### Try It in a Live Sandbox (`Create sample engineering data`)
+If your test Jira project is empty and you want to try `LIVE` scanning plus Rovo immediately, click **`Create sample engineering data`** next to `Scan Jira project`:
+- PARTSCOPE opens a confirmation dialog listing all planned writes first (no hidden/automatic writes; capped strictly at `12` total issues).
+- On confirmation, it idempotently creates up to `10` fictional `(sample data)` issues (`BRK-204` root + harnesses, vehicle variants, specs, `TBD.` missing verification test plan, and quality investigation) tagged with project label `partscope-sample-<project>` and issue links (skipping links cleanly if the site has no link types configured).
+- Click **`Scan and analyze now`** in the seed result card to scan, register `PCN-SAMPLE-BRK204`, inspect the `9` downstream findings and `MISSING` evidence gap, and query Rovo against real Jira keys. You can delete all created issues at any time in Jira by filtering for the displayed `partscope-sample-<project>` label.
+
 ### `DEMO (Seeded Data)` & Human-Gated Remediation
 1. Switch to **`DEMO (Seeded Data)`** to test **`Fill P-204 → P-204B example`** (`8` findings) or **`Fill P-999 → P-999B (no-impact) example`** (`0` findings) without creating Jira tickets first.
 2. In **Decision Room**, enter an existing destination Jira project key on your site (e.g., `ENG`, `KAN`, or `TEST` — pre-creation validation runs via `GET /rest/api/3/project/{key}`), click **`Propose Remediation Tasks`**, approve tasks via the confirmation modal (**0** issues created yet), and separately confirm **`Create Jira Tasks`**.
@@ -158,13 +164,13 @@ See [`docs/JUDGE_ACCEPTANCE.md`](docs/JUDGE_ACCEPTANCE.md) for the full clean-si
 
 ## 8. Testing & Quality Snapshot
 
-Release state and verification separation across **deployed Production `v2.0.0` (`57fc8cf2`)**, **`main` (`a9c6375`)**, and **release candidate `quality/codegeist-winner-readiness` (`dev v2.12.0`)**:
+Release state and verification separation across **deployed Production `v2.0.0` (`57fc8cf2`)** and **integrated release candidate `main`**:
 
 | Scope | Outcome | Details |
 |---|---|---|
-| **Release Candidate (`quality/codegeist-winner-readiness`)** | PASS (Local) | Automated/mocked suite on Node.js `24.22.1`: `typecheck`, `typecheck:ui`, `lint`, `npm test -- --coverage` (**27 files · 152 passed · 0 failed · 0 skipped** — mocked Jira HTTP / `InMemoryStorageAdapter` / jsdom; **83.66% Stmts · 81.54% Branch · 86.98% Funcs · 83.66% Lines**), and `npm run build` |
-| **Forge Development (`v2.12.0`)** | **DEPLOYED** | Deployed from `quality/codegeist-winner-readiness` (`Runs on Atlassian` eligible; installed on `one-atlas-euxm.atlassian.net`); interactive browser acceptance currently `NOT TESTED` |
-| **GitHub `main` (`a9c6375` / PR `#4` `965cfb2` + PR `#5`)** | PASS (CI Run `#47`) | Baseline automated/mocked suite on Node.js `24.22.1`: `typecheck`, `typecheck:ui`, `lint`, `npm test -- --coverage` (**24 files · 133 passed · 0 failed · 0 skipped**), and `npm run build` |
+| **Release Candidate (`main`, post-Task 3)** | PASS (Local) | Automated/mocked suite on Node.js `24.22.1`: `typecheck`, `typecheck:ui`, `lint`, `npm test -- --coverage` (**28 files · 165 passed · 0 failed · 0 skipped** — mocked Jira HTTP / `InMemoryStorageAdapter` / jsdom; **83.92% Stmts · 81.20% Branch · 87.45% Funcs · 83.92% Lines**), and `npm run build` |
+| **Forge Development** | Deployed / Pending Final Verify | See [`RELEASE_REPORT.md`](RELEASE_REPORT.md) and [`MANUAL_ACCEPTANCE.md`](MANUAL_ACCEPTANCE.md) for current `development` version (`Runs on Atlassian` eligible; installed on `one-atlas-euxm.atlassian.net`; live browser acceptance manual checklist provided) |
+| **GitHub `main` (`a9c6375` baseline prior to overnight integration)** | PASS (CI Run `#47`) | Prior baseline automated/mocked suite on Node.js `24.22.1`: `24 files · 133 passed · 0 failed · 0 skipped` |
 | **Local Forge Manifest Validation** | PASS | `forge lint -e development` (`@forge/cli@16.1.0`) — `No issues found.` (Forge runtime in [`manifest.yml`](manifest.yml) is `nodejs22.x`; `manifest.yml` untouched since `c76e71e`) |
 | **Forge Production (`2.0.0`)** | **`2.0.0` LIVE** | Signed release from protected baseline `57fc8cf2a6958b0ebcbe0af844935e16467e2119` (`11`-node `DEMO` workflow; untouched until explicit promotion). *Merging code to GitHub never auto-deploys to Forge.* |
 
@@ -193,7 +199,7 @@ All captures show genuine Atlassian Jira Cloud & Forge sessions:
 - **Live Jira Scan Scope & Part-Number Matching (`F-10`):** Live Jira scanning caps paginated reads at `500` issues by default (`1,000` configurable max) and compacts persisted assessments above `180 KiB` (with an explicit warning) to stay safely below Forge KVS's official `240 KiB` per-value limit while preserving full `summaryCounts` and top risk-ranked items. `DEFAULT_PART_NUMBER_REGEX` currently matches uppercase ASCII hyphenated/alphanumeric part codes (`[A-Z0-9-]`); non-ASCII Unicode characters or slash/underscore delimiters in unlinked issue text require explicit Jira `issuelinks` or manual regex configuration (`F-10` deferred). Heuristic `POTENTIAL` links always require human engineering verification.
 - **Rovo Payload Bounding & Cold-Start Scope:** Rovo actions are strictly bounded to `<= 250 KB` (top `40` risk-ranked items, reporting `truncated` and `totalAvailableCount`), safely below Forge's `5 MB` Rovo action payload ceiling. Canonical `DEMO` (`P-204 → P-204B`) queries work read-only on cold start without prior UI registration; scanning `LIVE` Jira projects must still be initiated inside PARTSCOPE first. *(Note: an earlier mocked 1,000-issue stress probe observed `3.77 MB` only because the test harness bypassed `JiraIntegrationService`'s default `500`-issue cap prior to introducing response bounding.)*
 - **No Direct External PLM/ERP Connector (`KI-05`):** Live data comes from Jira Cloud REST API v3; offline BOMs/PLM feeds are not directly integrated in this release (`KI-07` in [`docs/KNOWN_ISSUES.md`](docs/KNOWN_ISSUES.md) covers concurrent Jira JQL indexing races on parallel task creation).
-- **Deployed Production (`v2.0.0`) vs. Release Candidate:** Production `v2.0.0` (`57fc8cf2`) serves the `11`-node synthetic `DEMO` workflow (`P-204 → P-204B`) and still pre-fills `PART` in Decision Room; `LIVE Jira Project` mode, caller-scoped caching, cold-start Rovo `DEMO` queries, KVS compaction, `escapeJqlString`, and the 4-step guided UI live on `quality/codegeist-winner-readiness` (and Development once deployed).
+- **Deployed Production (`v2.0.0`) vs. Release Candidate (`main`):** Production `v2.0.0` (`57fc8cf2`) serves the `11`-node synthetic `DEMO` workflow (`P-204 → P-204B`) and still pre-fills `PART` in Decision Room; `LIVE Jira Project` mode, caller-scoped caching, cold-start Rovo `DEMO` queries, confirmation-gated live sample data seeding (`LiveSampleDataService.ts`), KVS compaction, `escapeJqlString`, and the 4-step guided UI live on `main` (and Development once deployed).
 
 All additional limitations, deferred post-hackathon items, and deployment notes are documented transparently in [`docs/KNOWN_ISSUES.md`](docs/KNOWN_ISSUES.md).
 
