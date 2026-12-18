@@ -4,23 +4,25 @@ All notable releases and engineering hardening changes are recorded accurately b
 
 ---
 
-## `[Unreleased — branch: final-hardening]` (2026-12-17)
+## `Unreleased — merged to main on 2026-12-17`
 
-> Local hardening work built from `main @ 57fc8cf2a6958b0ebcbe0af844935e16467e2119`. **Not yet merged to `main` and not yet deployed to Forge** (Production `2.0.0` remains frozen and protected).
+> Merged into `main` (`965cfb2ea1b716a83516b999ab658453de024438`) via **PR `#4 — Final hardening`** (`df6069b`, `c89ba78`), verified by GitHub Actions **`PARTSCOPE CI — Run #47 — SUCCESS`**. **Production Forge `2.0.0` remains at baseline commit `57fc8cf2a6958b0ebcbe0af844935e16467e2119` and has not yet been upgraded.**
 
-### Fixed
-- **Decision Room Jira Project Key Validation & Correction:**
+### Merged Fixes & Improvements (Not Yet Deployed to Production `2.0.0`)
+- **Jira Project Key Validation:**
   - Removed hardcoded `'PART'` default fallback in `DecisionRoom.tsx`; defaults to `change.projectKey`, optional `jira:projectPage` context (`view.getContext()`), or empty string requiring explicit valid user entry.
   - Added `JiraIntegrationService.verifyProject(projectKey)` (`GET /rest/api/3/project/{key}` via `api.asUser().requestJira()`, covered by existing `read:jira-work` scope) and invoked it prior to `proposeRemediation` so non-existent/inaccessible projects fail clearly before saving a proposal.
-  - Added `updateProposalProject` (`RESOLVER_OPERATIONS.UPDATE_PROPOSAL_PROJECT`) end-to-end across shared contracts, `RemediationService.updateProposalProjectKey`, Forge/mock services, and `DecisionRoom.tsx`, permitting safe atomic destination correction before any Jira issue is created (resetting prior approval if previously approved/failed) and locking immutably once any issue reaches `CREATED`.
   - Added optional `Target Jira project key` input on `ChangeRegistrationForm.tsx` and displayed `Target Jira Project` explicitly inside the Decision Room Proposal Summary grid.
-- **Rovo Verification Status Accuracy:**
+- **Pre-Creation Project Correction:**
+  - Added `updateProposalProject` (`RESOLVER_OPERATIONS.UPDATE_PROPOSAL_PROJECT`) end-to-end across shared contracts, `RemediationService.updateProposalProjectKey`, Forge/mock services, and `DecisionRoom.tsx`, permitting safe atomic destination correction before any Jira issue is created (resetting prior approval if previously approved/failed) and locking immutably once any issue reaches `CREATED`.
+- **Rovo Runtime Status Clarification:**
   - Replaced misleading static `verifiedInSite: false` / `rovoVerifiedInSite: false` placeholders in `RovoIntegrationService.ts`, `partscopeResolver.ts`, `shared/api.ts`, `mockService.ts`, and `DecisionRoom.tsx` with `manifestConfigured: true` and `rovoAvailabilityMode: 'JIRA_RUNTIME_BRIDGE'`.
   - Updated Decision Room context preview copy to state *"Rovo availability is checked by the Jira runtime"* and clarify that previewing backend records does not prove workspace entitlement or live invocation.
-- **Tests:** Expanded suite from `129` to **`133`** passing tests across `24` files covering `verifyProject` HTTP status paths, pre-creation project updates & immutability, Rovo runtime copy, and Decision Room permission/validation blocking.
+- **Additional Tests:** Expanded suite from `129` to **`133`** passing tests across `24` files covering `verifyProject` HTTP status paths, pre-creation project updates & immutability, Rovo runtime copy, and Decision Room permission/validation blocking (`CI Run #47 — SUCCESS`).
 
-### Documentation
-- Rebuilt root `README.md`, updated `docs/ARCHITECTURE.md`, and created `docs/RESULTS.md`, `docs/KNOWN_ISSUES.md`, `docs/TESTING.md`, `docs/CHANGELOG.md`, and `docs/FINAL_RELEASE_REPORT.md`.
+### Documentation & Repository Sanitation
+- Updated `README.md`, `docs/ARCHITECTURE.md`, `docs/DEVELOPMENT_SETUP.md`, `docs/ROVO_CONTEXT_CONTRACT.md`; added `docs/RESULTS.md`, `docs/KNOWN_ISSUES.md`, `docs/TESTING.md`, `docs/CHANGELOG.md`, `docs/FINAL_RELEASE_REPORT.md`, `SECURITY.md`, `CONTRIBUTING.md`, GitHub templates, and curated `docs/assets/screenshots/01..06*.jpg`.
+- Removed obsolete internal phase reports, superseded audit logs, and untracked `prompts/` from Git history tracking.
 
 ---
 

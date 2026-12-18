@@ -1,6 +1,6 @@
 # PARTSCOPE — Verified Results Report
 
-> **Honesty Rule:** This document separates offline mocked unit/integration tests, historical Jira development-site verification, Production `2.0.0` status, and local un-deployed hardening work on `final-hardening`. No customer adoption, latency SLA, or simulated clean-site results are fabricated.
+> **Honesty Rule:** This document separates automated CI/local test results on merged `main` (`965cfb2ea1b716a83516b999ab658453de024438`), historical Jira development-site verification, and the deployed Forge Production `2.0.0` snapshot (`57fc8cf2a6958b0ebcbe0af844935e16467e2119`). No customer adoption, latency SLA, or simulated clean-site results are fabricated.
 
 ---
 
@@ -9,11 +9,14 @@
 | Item | Verified Value |
 |---|---|
 | Repository | `https://github.com/maitray-agrawal/PARTSCOPE` |
-| Protected Baseline Commit (`main`) | `57fc8cf2a6958b0ebcbe0af844935e16467e2119` |
-| Production Forge App Version | **`2.0.0`** (deployed `2026-12-17T07:05:15.479Z`; status `Success`) |
-| Production Eligibility (`forge eligibility -e production`) | **Eligible** for the *Runs on Atlassian* program |
-| Development & Staging Deployments | Active (`2` major versions deployed cleanly; development site `one-atlas-euxm.atlassian.net` installation `7c060b98-a441-4594-bbc2-ab68b00f03b5`) |
-| Hardening Working Branch | `final-hardening` (local verified fixes & docs; **not yet merged or deployed** so Production `2.0.0` remains untouched) |
+| Current GitHub `main` Commit | `965cfb2ea1b716a83516b999ab658453de024438` (PR `#4 — Final hardening` merged `2026-12-17`, including `df6069b` and `c89ba78`) |
+| GitHub Actions CI | `PARTSCOPE CI — Run #47 — SUCCESS` (on exact `main` commit `965cfb2`) |
+| Deployed Production Baseline Commit | `57fc8cf2a6958b0ebcbe0af844935e16467e2119` (prior `main` baseline deployed as Production `2.0.0`) |
+| Production Forge App Version | **`2.0.0`** (deployed `2026-12-17T07:05:15.479Z`; status `Success`; **has not received the PR `#4` hardening changes**) |
+| Production Eligibility (`forge eligibility -e production`) | **Eligible** for the *Runs on Atlassian* program (`v2.0.0`) |
+| Development & Staging Deployments | Active (`2` major versions deployed prior to PR `#4`; development site `one-atlas-euxm.atlassian.net` installation `7c060b98-a441-4594-bbc2-ab68b00f03b5`) |
+| Clean-Tenant External Jira Verification | **`BLOCKED`** (no independent second Jira Cloud tenant available in this workspace) |
+| Live Verification of PR `#4` Project Check & Update | **`NOT TESTED`** against a live/external Jira Cloud tenant (`forge deploy` has not been re-run after PR `#4`) |
 
 ---
 
@@ -69,7 +72,7 @@ Evaluated by [`EvidenceService`](../src/engine/EvidenceService.ts) on the `P-204
 ## E. Jira Remediation Results
 
 - **Development Jira Tenant (`one-atlas-euxm.atlassian.net`):** Prior live acceptance testing on synthetic project `PSQA` confirmed human-gated approval followed by separate Jira creation producing traceable issues **`PSQA-1`**, **`PSQA-2`**, and **`PSQA-3`** (`0` failed), while rejecting proposal `PCN-QA-PSQA-C` produced **`0` Jira issues**.
-- **Automated Service & UI Verification (`final-hardening`):**
+- **Automated Service & UI Verification (`main @ 965cfb2`):**
   - Mocked `JiraIntegrationService` verifies pre-request validation, ADF `doc` v1 payloads, `401`/`403 → PERMISSION_DENIED`, `404 → NOT_FOUND` on `GET /rest/api/3/project/{key}`, `POST /rest/api/3/search/jql` correlation-label matching, and safe `deriveBrowseUrl` handling (`api.atlassian.com` gateway URLs map to `null`).
   - `RemediationService` tests prove pre-proposal project verification, atomic pre-creation target project updates (`updateProposalProjectKey`), approval reset when destination changes after prior approval, `CONFLICT` immutability once any issue is created, immediate per-task KVS persistence, partial-failure retry recovery, and duplicate-resistance under correlation labels.
 
@@ -79,13 +82,13 @@ Evaluated by [`EvidenceService`](../src/engine/EvidenceService.ts) on the `P-204
 
 - **Manifest & Handlers:** [`manifest.yml`](../manifest.yml) declares `rovo:agent` (`partscope-change-analyst`) bound to three `actionVerb: GET` functions (`rovoGetAssessment`, `rovoGetEvidence`, `rovoGetRemediation`).
 - **Live Development Tenant Evidence:** Previously executed in Jira sidebar (`PCN-2026-204B-NEW`), invoking all three GET actions over `EC-P-204-P-204B` and summarizing findings cleanly.
-- **Privacy & Accuracy Controls (`final-hardening`):**
+- **Privacy & Accuracy Controls (`main @ 965cfb2`):**
   - `toRovoRemediationSummary` strips `approvedBy`, `rejectedBy`, `rejectedAt`, `rejectionReason`, and internal proposal objects.
   - Replaced misleading static `verifiedInSite: false` preview text with truthful runtime availability messaging (`rovoAvailabilityMode: 'JIRA_RUNTIME_BRIDGE'`).
 
 ---
 
-## G. Automated Testing & Build Verification (`final-hardening`)
+## G. Automated Testing & Build Verification (`main @ 965cfb2`, CI Run #47)
 
 | Command | Result | Details |
 |---|---|---|
@@ -93,7 +96,7 @@ Evaluated by [`EvidenceService`](../src/engine/EvidenceService.ts) on the `P-204
 | `npm run typecheck:ui` | **PASS** (exit `0`) | React 19 UI + `src/shared` + UI tests |
 | `npm run lint` | **PASS** (exit `0`) | ESLint over `src` and `tests` (UI lint excluded per `eslint.config.mjs`) |
 | `npm test -- --coverage` | **PASS** (exit `0`) | **24 test files passed (24)** · **133 tests passed (133)** · **0 failed** · **0 skipped** |
-| Coverage (`v8`) | **PASS** | **83.3% Stmts · 81.51% Branch · 86.27% Funcs · 83.3% Lines** |
+| Coverage (`v8`) | **PASS** | **83.3% Stmts · 81.5% Branch · 86.27% Funcs · 83.3% Lines** |
 | `npm run build` | **PASS** (exit `0`) | `tsc -p tsconfig.build.json` + Vite UI production build (`3.36s`, `dist/index.html` + chunk assets) |
 | `forge lint` | **PASS** (exit `0`) | `@forge/cli@16.1.0` — `No issues found.` |
 
@@ -126,16 +129,16 @@ Evaluated by [`EvidenceService`](../src/engine/EvidenceService.ts) on the `P-204
 
 | Verification Tier | Status | Notes |
 |---|---|---|
-| Automated unit, contract, benchmark & React UI tests | **VERIFIED** | 24 files, 133 tests passed using `InMemoryStorageAdapter` and mocked Jira REST / Forge Bridge stubs |
-| Local build & Forge manifest validation | **VERIFIED** | `npm run build` + `forge lint` passed cleanly after final edits |
-| Development Jira site (`one-atlas-euxm.atlassian.net`) | **VERIFIED ON PRIOR DEPLOY** | Verified full P-204 workflow, `PSQA-1..3`, rejected proposal `PCN-QA-PSQA-C`, and live Rovo 3-action invocation on prior `development` deploy; local `final-hardening` commits are not deployed yet |
-| Production `2.0.0` deployment & Eligibility | **INTACT / ELIGIBLE** | Production `2.0.0` remains untouched and passed `forge eligibility -e production` |
+| Automated unit, contract, benchmark & React UI tests | **VERIFIED** | 24 files, 133 tests passed on merged `main @ 965cfb2` (`PARTSCOPE CI — Run #47`) using `InMemoryStorageAdapter` and mocked Jira REST / Forge Bridge stubs |
+| Local build & Forge manifest validation | **VERIFIED** | `npm run build` + `forge lint` passed cleanly (`manifest.yml` runtime `nodejs22.x`; CI/local checks on Node `24.22.1`) |
+| Development Jira site (`one-atlas-euxm.atlassian.net`) | **VERIFIED ON PRIOR DEPLOY** | Verified full P-204 workflow, `PSQA-1..3`, rejected proposal `PCN-QA-PSQA-C`, and live Rovo 3-action invocation prior to PR `#4`; newly merged project verification (`verifyProject`) & pre-creation update remain `NOT TESTED` live |
+| Production `2.0.0` deployment & Eligibility | **INTACT / ELIGIBLE** | Production `2.0.0` (`57fc8cf2`) remains untouched (`forge eligibility -e production`: Eligible) and has not received PR `#4` hardening changes |
 | Independent clean-site judge installation (`v2.0.0` & upgrade) | **BLOCKED** | Requires a second external Jira Cloud tenant with site-admin permissions not available in this workspace |
 
 ---
 
 ## J. Results Summary
 
-**Demonstrated:** The deterministic graph engine, evidence-completeness analyzer, read-only privacy-minimized Rovo layer, two-step human-gated Jira remediation pipeline, and Decision Room project-key validation/correction fixes all compile cleanly and pass all 133 automated tests plus `forge lint`.
+**Demonstrated:** The deterministic graph engine, evidence-completeness analyzer, read-only privacy-minimized Rovo layer, two-step human-gated Jira remediation pipeline, and merged Decision Room project-key validation/correction fixes (`main @ 965cfb2`, PR `#4`) compile cleanly, pass all 133 automated tests, pass GitHub Actions `PARTSCOPE CI — Run #47`, and pass `forge lint`.
 
-**Unverified in live runtime:** (1) Clean-tenant manual judge installation on an independent Jira Cloud site (`BLOCKED`), and (2) live Forge execution of the `final-hardening` project-key verification (`GET /rest/api/3/project/{key}`) and Rovo preview copy updates (`NOT TESTED` against live Jira until deployed as a new version).
+**Unverified in live runtime:** (1) Clean-tenant manual judge installation on an independent Jira Cloud site (`BLOCKED`), and (2) live Forge execution of the merged PR `#4` project-key verification (`GET /rest/api/3/project/{key}`), `updateProposalProject`, and updated Rovo preview copy against a live/external Jira tenant (`NOT TESTED` until deployed).

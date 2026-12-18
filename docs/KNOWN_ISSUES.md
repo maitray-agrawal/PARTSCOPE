@@ -8,8 +8,8 @@ Status vocabulary used across all entries: `FIXED` · `PARTIALLY FIXED` · `OPEN
 
 | ID | Severity | Area | Summary | Status |
 |---|---|---|---|---|
-| `KI-01` | High | Decision Room / Production `2.0.0` | Default `PART` project key & missing pre-creation correction in live `v2.0.0` (fixed in `final-hardening` branch) | `PARTIALLY FIXED` |
-| `KI-02` | Medium | Rovo Preview / Production `2.0.0` | Stale `verifiedInSite: false` banner in `v2.0.0` preview (replaced in `final-hardening` branch) | `PARTIALLY FIXED` |
+| `KI-01` | High | Decision Room / Production `2.0.0` | Default `PART` project key & missing pre-creation correction in live `v2.0.0` (fixed in merged `main @ 965cfb2`, undeployed) | `PARTIALLY FIXED` |
+| `KI-02` | Medium | Rovo Preview / Production `2.0.0` | Stale `verifiedInSite: false` banner in `v2.0.0` preview (replaced in merged `main @ 965cfb2`, undeployed) | `PARTIALLY FIXED` |
 | `KI-03` | High | Clean-Tenant Verification | Fresh external Jira tenant judge install unverified in this workspace | `BLOCKED` |
 | `KI-04` | Medium | Rovo Entitlement | Live Rovo agent sidebar requires tenant Rovo entitlement | `OPEN` |
 | `KI-05` | Medium | Data Integration | Uses bundled synthetic fixtures; no live PLM/ERP/BOM connectors | `OPEN` |
@@ -34,11 +34,11 @@ Status vocabulary used across all entries: `FIXED` · `PARTIALLY FIXED` · `OPEN
 - **Expected Behaviour:** Empty/site-project context prompting an explicit existing project key, pre-proposal verification via `GET /rest/api/3/project/{key}`, and editable project key before any Jira issue is created.
 - **Actual Behaviour:**
   - In deployed **Production `2.0.0`**: defaults to `'PART'`, creates proposal with `targetProjectKey: 'PART'`, and fails at `Create Jira Tasks` without in-UI project correction.
-  - On branch **`final-hardening`**: fixed cleanly (`''` default, `jira:projectPage` context lookup via `view.getContext()`, `verifyProject()` check on propose/update, `updateProposalProject` resolver + UI edit locked automatically once any issue is created).
-- **Status:** `PARTIALLY FIXED` (fixed and regression-tested locally on `final-hardening`; not yet deployed to Production `2.0.0` which remains frozen per release protection rules).
+  - On merged **`main @ 965cfb2` (PR `#4`)**: fixed cleanly (`''` default, `jira:projectPage` context lookup via `view.getContext()`, `verifyProject()` check on propose/update, `updateProposalProject` resolver + UI edit locked automatically once any issue is created), **not yet deployed to Forge**.
+- **Status:** `PARTIALLY FIXED` (merged to `main` via PR `#4` and passing CI Run `#47`; **not yet deployed to Forge**, so live Production `2.0.0` at `57fc8cf2` retains the bug).
 - **Workaround (on `2.0.0`):** Manually replace `PART` with an existing Jira project key **before** clicking `Propose Remediation Tasks`.
-- **Proposed Next Fix:** Merge `final-hardening` after maintainer review and deploy Forge Production `3.0.0` (`read:jira-work` scope already supports `GET /rest/api/3/project/{key}`, so no new scopes are needed).
-- **Test Status:** Automated unit + resolver + React interaction tests passing on `final-hardening` (`tests/backend/JiraIntegrationService.test.ts`, `tests/backend/RemediationService.test.ts`, `tests/frontend/interaction.test.tsx`); live Jira REST `GET /rest/api/3/project/{key}` `NOT TESTED` until next dev deploy.
+- **Proposed Next Fix:** Deploy `main @ 965cfb2` to `development` to smoke-test live `GET /rest/api/3/project/{key}` + `updateProposalProject`, then upgrade Production (`read:jira-work` scope already supports `GET /rest/api/3/project/{key}`, so no new scopes are needed).
+- **Test Status:** Automated unit + resolver + React interaction tests pass on `main @ 965cfb2` (`CI Run #47` — `tests/backend/JiraIntegrationService.test.ts`, `tests/backend/RemediationService.test.ts`, `tests/frontend/interaction.test.tsx`); live Jira REST `GET /rest/api/3/project/{key}` and `updateProposalProject` remain `NOT TESTED` against a live/external Jira tenant until deployed.
 
 ---
 
@@ -48,11 +48,11 @@ Status vocabulary used across all entries: `FIXED` · `PARTIALLY FIXED` · `OPEN
 - **Description:** Production `2.0.0` backend returns static `verifiedInSite: false` / `rovoVerifiedInSite: false`, causing the `Preview Rovo Context` banner to display `(workspace verifiedInSite: false)` even when live Rovo availability is checked dynamically by `rovo.isEnabled()`.
 - **Reproduction Steps:** Click `Preview Rovo Context` in Decision Room on `v2.0.0`.
 - **Expected Behaviour:** Separate manifest configuration (`rovoConfiguredInManifest: true`) cleanly from Jira runtime availability (`rovo.isEnabled()`), avoiding misleading static `verifiedInSite: false` copy.
-- **Actual Behaviour:** `v2.0.0` prints `(workspace verifiedInSite: false)`; branch `final-hardening` removes the placeholder and states *"Rovo availability is checked by the Jira runtime"*.
-- **Status:** `PARTIALLY FIXED` (fixed and tested on `final-hardening`; still present in frozen Production `2.0.0`).
+- **Actual Behaviour:** Live `v2.0.0` prints `(workspace verifiedInSite: false)`; merged **`main @ 965cfb2` (PR `#4`)** removes the placeholder and states *"Rovo availability is checked by the Jira runtime"*.
+- **Status:** `PARTIALLY FIXED` (merged to `main` via PR `#4` and passing CI; still present in undeployed/frozen Production `2.0.0` until a Forge upgrade is released).
 - **Workaround:** Rely on the top `Rovo: Available` badge driven by `@forge/bridge` `rovo.isEnabled()`.
-- **Proposed Next Fix:** Release `final-hardening` build cleanly.
-- **Test Status:** `RovoIntegration.test.ts`, `ResolverContract.test.ts`, and `interaction.test.tsx` pass on `final-hardening`.
+- **Proposed Next Fix:** Deploy merged `main @ 965cfb2` through `development` verification and upgrade Production cleanly.
+- **Test Status:** `RovoIntegration.test.ts`, `ResolverContract.test.ts`, and `interaction.test.tsx` pass on `main @ 965cfb2` (`CI Run #47`); live runtime text remains `NOT TESTED` until deployed.
 
 ---
 
@@ -64,7 +64,7 @@ Status vocabulary used across all entries: `FIXED` · `PARTIALLY FIXED` · `OPEN
 - **Expected Behaviour:** Fresh install succeeds cleanly, loads `11 nodes (VALID)` from bundled dataset, runs P-204 → P-204B, creates Jira tasks in an existing project, and invokes Rovo if entitled.
 - **Actual Behaviour:** Unable to verify autonomously here due to single-site environment constraint.
 - **Status:** `BLOCKED`
-- **Workaround:** Automated `InMemoryStorageAdapter` cold-start test verifies `p204-change-dataset.json` loads with empty storage (`tests/fixtures/externalWorkflow.test.ts`). Execute the external `PARTSCOPE-Manual-Clean-Site-Acceptance.md` checklist when a second Jira Cloud site is available.
+- **Workaround:** Automated `InMemoryStorageAdapter` cold-start test verifies `p204-change-dataset.json` loads with empty storage (`tests/fixtures/externalWorkflow.test.ts`). Execute [`docs/JUDGE_ACCEPTANCE.md`](JUDGE_ACCEPTANCE.md) when a second Jira Cloud site is available.
 - **Proposed Next Fix:** Run the 10-step clean-site acceptance script on a separate Jira Cloud sandbox site before final judge evaluation.
 - **Test Status:** `BLOCKED` (external environment dependency).
 
@@ -174,7 +174,7 @@ Status vocabulary used across all entries: `FIXED` · `PARTIALLY FIXED` · `OPEN
 - **Description:** Switching away from Decision Room unmounts it; returning reloads an already-created proposal via `investigateWithRovo`, whose privacy-minimized `RovoRemediationSummary` intentionally omits full `description`, `priority`, `linkedFindingIds`, and `linkedEvidenceIds` (replacing description with `"Persisted remediation task retrieved from backend summary."`).
 - **Reproduction Steps:** Propose tasks in Decision Room, switch to Impact Explorer, switch back to Decision Room.
 - **Expected Behaviour:** Full persisted task fields remain visible if needed without weakening Rovo privacy minimization.
-- **Actual Behaviour:** `targetProjectKey`, `approvalState`, `classification`, `title`, and `jiraIssueKey`/`jiraIssueUrl` are preserved cleanly on `final-hardening`, while verbose task fields use compact placeholder descriptions.
+- **Actual Behaviour:** `targetProjectKey`, `approvalState`, `classification`, `title`, and `jiraIssueKey`/`jiraIssueUrl` are preserved cleanly in merged `main @ 965cfb2` (PR `#4`), while verbose task fields use compact placeholder descriptions.
 - **Status:** `OPEN`
 - **Workaround:** All task descriptions remain preserved in KVS and are used cleanly when creating Jira issues on the server.
 - **Proposed Next Fix:** Add a dedicated UI `getProposal` resolver endpoint returning full `RemediationProposal` separate from Rovo's minimized summary.

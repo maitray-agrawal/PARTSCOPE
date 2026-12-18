@@ -95,7 +95,7 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for deep technical boundaries
 ## 6. Installation & Local Development Setup
 
 ### Prerequisites
-- **Node.js:** `v24.22.1` (or compatible Forge CLI LTS `>=22.23.4`)
+- **Node.js:** `v24.22.1` for local development, test tooling, and GitHub Actions CI (the Forge runtime declared in [`manifest.yml`](manifest.yml) remains `nodejs22.x`)
 - **npm:** v10+
 - **Atlassian Forge CLI:** `@forge/cli` (`16.1.0+`, authenticated with `forge login` or `FORGE_EMAIL` / `FORGE_API_TOKEN`)
 
@@ -140,26 +140,24 @@ https://developer.atlassian.com/console/install/7b1ea5cb-2111-4071-9d7e-95794268
    - Explore **Impact Explorer** (`8` findings, `6 CONFIRMED / 1 POTENTIAL / 1 UNKNOWN`) and **Evidence Matrix** (`18` links, `4` non-current gaps including `EV-UNRESOLVED-701`).
    - Open **Decision Room** and click **Preview Rovo Context** (or **Investigate with Rovo** if Atlassian Rovo is enabled on your site).
 2. **Requires an existing destination Jira project (`Browse Projects` + `Create Issues`):**
-   - Before proposing remediation in **Decision Room**, enter a **valid project key from your own Jira site** (for example `ENG`, `KAN`, or `TEST`) into **Target Jira project key \*** (auto-filled automatically when opened inside a Jira Project sidebar via `jira:projectPage`, and validated against Jira before saving; Note: baseline Production `v2.0.0` defaults visually to `PART`, so overwrite `PART` with your site's real key when testing `v2.0.0`).
+   - Before proposing remediation in **Decision Room**, enter a **valid project key from your own Jira site** (for example `ENG`, `KAN`, or `TEST`) into **Target Jira project key \*** (auto-filled automatically when opened inside a Jira Project sidebar via `jira:projectPage`, and validated against Jira before saving in merged `main`; note: deployed Production `v2.0.0` defaults visually to `PART`, so overwrite `PART` with your site's real key when testing `v2.0.0`).
    - Click **Propose Remediation Tasks** → review tasks (`PENDING_APPROVAL`) → **Approve All Tasks** / **Approve Selected** → **Create Jira Tasks**.
+
+See [`docs/JUDGE_ACCEPTANCE.md`](docs/JUDGE_ACCEPTANCE.md) for the full 11-step clean-site acceptance procedure.
 
 ---
 
 ## 8. Testing & Quality Snapshot
 
-Measured on hardened branch `final-hardening`:
+Release state and verification separation on merged `main` (`965cfb2ea1b716a83516b999ab658453de024438`, PR `#4` — `PARTSCOPE CI — Run #47 — SUCCESS`):
 
-| Check | Outcome | Result |
+| Scope | Outcome | Details |
 |---|---|---|
-| `npm run typecheck` | PASS | 0 TypeScript errors (`tsc --noEmit`) |
-| `npm run typecheck:ui` | PASS | 0 React/UI TypeScript errors |
-| `npm run lint` | PASS | 0 ESLint errors |
-| `npm test -- --coverage` | PASS | **24 test files · 133 passed · 0 failed · 0 skipped** |
-| Coverage (`@vitest/coverage-v8`) | PASS | **83.3% Stmts · 81.51% Branch · 86.27% Funcs · 83.3% Lines** |
-| `npm run build` | PASS | Backend `tsc` + Vite bundle (`src/frontend/dist`) succeeded |
-| `forge lint` | PASS | No issues found (`manifest.yml`) |
+| **CI Verification (`main @ 965cfb2`)** | PASS (`Run #47`) | Runs on Node.js `24.22.1`: `typecheck`, `typecheck:ui`, `lint`, `npm test -- --coverage` (**24 files · 133 passed · 0 failed · 0 skipped**; **83.3% Stmts · 81.5% Branch · 86.27% Funcs · 83.3% Lines**), and `npm run build` |
+| **Local Forge Manifest Validation** | PASS | `forge lint` (`@forge/cli@16.1.0`) — `No issues found.` (requires authenticated Forge CLI; Forge runtime in [`manifest.yml`](manifest.yml) is `nodejs22.x`) |
+| **Forge Production Deployment** | **`2.0.0` LIVE** | Deployed from protected baseline `57fc8cf2a6958b0ebcbe0af844935e16467e2119` (`forge eligibility -e production`: **Eligible**). *Merging PR `#4` into `main` does not automatically deploy updated code to Forge.* |
 
-See [`docs/RESULTS.md`](docs/RESULTS.md) and [`docs/TESTING.md`](docs/TESTING.md) for full breakdowns and external verification distinctions.
+See [`docs/RESULTS.md`](docs/RESULTS.md), [`docs/TESTING.md`](docs/TESTING.md), and [`docs/JUDGE_ACCEPTANCE.md`](docs/JUDGE_ACCEPTANCE.md) for full breakdowns and clean-site acceptance instructions.
 
 ---
 
