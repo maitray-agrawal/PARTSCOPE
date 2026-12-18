@@ -3,6 +3,7 @@ import {
   CLASSIFICATION_PATH_WEAKNESS_RANK,
   EVIDENCE_SEVERITY_RANK,
 } from '../../../shared/constants';
+import { buildImpactSummaryReport } from '../../../shared/impactSummary';
 import type {
   Assessment,
   AssessmentSummaryCounts,
@@ -11,6 +12,7 @@ import type {
   EvidenceStatus,
   ImpactFinding,
   ImpactNodeType,
+  ImpactSummaryReport,
   RelationshipClassification,
   RemediationProposal,
 } from '../../../shared/types';
@@ -230,6 +232,7 @@ export interface EvidenceMatrixRow {
   evidenceStatus: EvidenceStatus;
   reviewDate: string | null;
   summary: string;
+  url?: string;
   conflictingWithIds: string[];
 }
 
@@ -312,6 +315,7 @@ export function buildEvidenceMatrixRows(
         evidenceStatus: ev.status,
         reviewDate: ev.reviewDate,
         summary: ev.summary,
+        ...(ev.url ? { url: ev.url } : {}),
         conflictingWithIds: ev.conflictingWithIds ?? [],
       });
     }
@@ -493,4 +497,29 @@ export function describeApiError(error?: ApiError): {
         code: error.code,
       };
   }
+}
+
+export function isSafeJiraUrl(url: string | null | undefined): url is string {
+  if (!url) return false;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+export function resolveImpactSummary(
+  assessment: Assessment,
+  change?: EngineeringChange | null
+): ImpactSummaryReport {
+  if (assessment.impactSummary) {
+    return assessment.impactSummary;
+  }
+  return buildImpactSummaryReport({
+    findings: assessment.findings,
+    evidence: assessment.evidence,
+    mode: assessment.mode ?? change?.mode ?? 'DEMO',
+    projectKey: assessment.projectKey ?? change?.projectKey,
+  });
 }

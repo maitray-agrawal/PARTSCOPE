@@ -20,7 +20,10 @@ import {
   openPartscopeRovoChat,
   type PartscopeService,
 } from '../services';
-import { summarizeRemediationProposal } from '../utils/assessmentSelectors';
+import {
+  isSafeJiraUrl,
+  summarizeRemediationProposal,
+} from '../utils/assessmentSelectors';
 
 const PROJECT_KEY_PATTERN = /^[A-Z][A-Z0-9_]{0,19}$/;
 
@@ -53,16 +56,6 @@ export function buildRovoInvestigationPrompt(change: EngineeringChange): string 
     'Summarize affected vehicle variants, components, engineering specifications, validation procedures, quality investigations, CONFIRMED/POTENTIAL/UNKNOWN labels, and evidence gaps.',
     'Never approve substitutions, certify safety, invent evidence, or create Jira issues.',
   ].join(' ');
-}
-
-function isSafeJiraUrl(url: string | null | undefined): url is string {
-  if (!url) return false;
-  try {
-    const parsed = new URL(url);
-    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
-  } catch {
-    return false;
-  }
 }
 
 function createStableIdempotencyKey(proposalId: string, signature: string): string {

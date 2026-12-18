@@ -1,0 +1,255 @@
+// @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it } from 'vitest';
+import { InMemoryStorageAdapter } from '../../src/backend/repositories/InMemoryStorageAdapter';
+import {
+  createPartscopeContainer,
+  createPartscopeHandlers,
+} from '../../src/backend/resolvers/partscopeResolver';
+import type { JiraClient } from '../../src/backend/services/JiraIntegrationService';
+import App from '../../src/frontend/src/App';
+import type { PartscopeService } from '../../src/frontend/src/services';
+import { RESOLVER_OPERATIONS } from '../../src/shared/constants';
+import { PartscopeError } from '../../src/backend/errors';
+
+afterEach(() => {
+  cleanup();
+  window.history.replaceState(null, '', window.location.pathname);
+});
+
+function createLiveBackendHarness(options?: { failScanWith?: 'PERMISSION_DENIED' | 'EMPTY' }) {
+  const storage = new InMemoryStorageAdapter();
+  const ctx = { accountId: 'acct-live-reviewer' };
+
+  const jiraClient: JiraClient = {
+    createIssue: async (input) => ({
+      id: '9001',
+      key: `${input.projectKey}-9001`,
+      url: `https://one-atlas-euxm.atlassian.net/browse/${input.projectKey}-9001`,
+    }),
+    findIssuesByLabel: async () => [],
+    listProjects: async () => [
+      { id: '1', key: 'PSQA', name: 'PARTSCOPE QA Sandbox' },
+      { id: '2', key: 'EMPTY', name: 'Zero Issue Sandbox' },
+    ],
+    verifyProject: async (key) => ({
+      id: key === 'EMPTY' ? '2' : '1',
+      key,
+      name: key === 'EMPTY' ? 'Zero Issue Sandbox' : 'PARTSCOPE QA Sandbox',
+    }),
+    fetchProjectIssuesPaginated: async (projectKey) => {
+      if (options?.failScanWith === 'PERMISSION_DENIED') {
+        throw new PartscopeError(
+          'PERMISSION_DENIED',
+          `Jira rejected access to ${projectKey}.`
+        );
+      }
+      if (options?.failScanWith === 'EMPTY' || projectKey === 'EMPTY') {
+        return {
+          issues: [],
+          truncated: false,
+          warnings: [],
+          pagesFetched: 1,
+        };
+      }
+      return {
+        issues: [
+          {
+            id: '101',
+            key: 'PSQA-10',
+            summary: 'Replace regulator BRK-204',
+            descriptionText: 'Primary engineering change ticket for BRK-204.',
+            issueType: 'Task',
+            status: 'In Progress',
+            statusCategory: 'indeterminate',
+            components: ['Braking'],
+            labels: ['safety'],
+            fixVersions: ['2027.1'],
+            updated: '2026-12-16T10:00:00.000Z',
+            url: 'https://one-atlas-euxm.atlassian.net/browse/PSQA-10',
+            links: [
+              {
+                typeName: 'Blocks',
+                direction: 'outward',
+                linkLabel: 'blocks',
+                targetKey: 'PSQA-11',
+              },
+            ],
+          },
+          {
+            id: '102',
+            key: 'PSQA-11',
+            summary: 'Validation Bench DVP for Sedan',
+            descriptionText: 'Thermal and vibration bench validation procedure.',
+            issueType: 'Validation Task',
+            status: 'Done',
+            statusCategory: 'done',
+            components: ['Braking'],
+            labels: ['validation'],
+            fixVersions: ['2027.1'],
+            updated: '2026-11-01T10:00:00.000Z',
+            url: 'https://one-atlas-euxm.atlassian.net/browse/PSQA-11',
+            links: [],
+          },
+        ],
+        truncated: false,
+        warnings: [],
+        pagesFetched: 1,
+      };
+    },
+  };
+
+  const container = createPartscopeContainer(storage, jiraClient);
+  const handlers = createPartscopeHandlers(container);
+
+  const service: PartscopeService = {
+    getHealth: () => handlers[RESOLVER_OPERATIONS.GET_HEALTH](),
+    listProjects: () =>
+      handlers[RESOLVER_OPERATIONS.LIST_PROJECTS]({ payload: {}, context: ctx }),
+    scanLiveProject: (payload) =>
+      handlers[RESOLVER_OPERATIONS.SCAN_LIVE_PROJECT]({ payload, context: ctx }),
+    registerLiveChange: (payload) =>
+      handlers[RESOLVER_OPERATIONS.REGISTER_LIVE_CHANGE]({ payload, context: ctx }),
+    listChanges: () => handlers[RESOLVER_OPERATIONS.LIST_CHANGES](),
+    registerChange: (payload) =>
+      handlers[RESOLVER_OPERATIONS.REGISTER_CHANGE]({ payload, context: ctx }),
+    getChange: (payload) => handlers[RESOLVER_OPERATIONS.GET_CHANGE]({ payload }),
+    analyzeChange: (payload) =>
+      handlers[RESOLVER_OPERATIONS.ANALYZE_CHANGE]({ payload }),
+    getAssessment: (payload) =>
+      handlers[RESOLVER_OPERATIONS.GET_ASSESSMENT]({ payload }),
+    getEvidence: (payload) =>
+      handlers[RESOLVER_OPERATIONS.GET_EVIDENCE]({ payload }),
+    proposeRemediation: (payload) =>
+      handlers[RESOLVER_OPERATIONS.PROPOSE_REMEDIATION]({ payload }),
+    updateProposalProject: (payload) =>
+      handlers[RESOLVER_OPERATIONS.UPDATE_PROPOSAL_PROJECT]({ payload, context: ctx }),
+    recordRemediationDecision: (payload) =>
+      handlers[RESOLVER_OPERATIONS.RECORD_REMEDIATION_DECISION]({ payload, context: ctx }),
+    createRemediation: (payload) =>
+      handlers[RESOLVER_OPERATIONS.CREATE_REMEDIATION]({ payload, context: ctx }),
+    investigateWithRovo: (payload) =>
+      handlers[RESOLVER_OPERATIONS.INVESTIGATE_WITH_ROVO]({ payload }),
+  };
+
+  return { service };
+}
+
+describe('[ui-interaction] Guided LIVE Jira workflow, Impact Summary, and Clickable Citations', () => {
+  it('supports LIVE Jira scanning, candidate selection, Impact Summary ranked queue, and clickable Jira links', async () => {
+    const user = userEvent.setup();
+    const { service } = createLiveBackendHarness();
+
+    render(
+      <App
+        service={service}
+        serviceMode="mock"
+        initialDataMode="LIVE"
+        initialScreen="register"
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByLabelText(/Accessible Jira projects/i)).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole('button', { name: /Scan Jira project/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Scanned PSQA/i)).toBeInTheDocument();
+    });
+
+    // Pick extracted part candidate BRK-204
+    const brkBtn = screen.getByRole('button', { name: /BRK-204/i });
+    await user.click(brkBtn);
+
+    await user.type(screen.getByLabelText(/Supplier \*/i), 'Apex Brakes');
+    await user.type(screen.getByLabelText(/Proposed part \*/i), 'BRK-204B');
+    await user.click(screen.getByRole('button', { name: /^Register change$/ }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Registered ECN-BRK-204/i)).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole('button', { name: /Run impact analysis/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Analysis complete:/i)).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole('button', { name: /Open Impact Explorer/i }));
+
+    // Impact Summary and Needs Human Review First queue visible
+    await waitFor(() => {
+      expect(
+        screen.getByRole('region', { name: /Impact summary and review priority/i })
+      ).toBeInTheDocument();
+    });
+    expect(screen.getByText(/Needs human review first/i)).toBeInTheDocument();
+
+    // Clickable Jira citation link rendered in finding sidebar
+    const jiraLink = screen.getAllByRole('link', { name: /Open Jira citation/i })[0];
+    expect(jiraLink).toHaveAttribute(
+      'href',
+      expect.stringMatching(/^https:\/\/one-atlas-euxm\.atlassian\.net\/browse\//)
+    );
+
+    // Navigate to Evidence Matrix and confirm clickable Jira browse link appears there too
+    await user.click(screen.getByRole('button', { name: 'Evidence Matrix' }));
+    await waitFor(() => {
+      expect(
+        screen.getAllByRole('link', { name: /Open Jira issue/i }).length
+      ).toBeGreaterThanOrEqual(1);
+    });
+  });
+
+  it('renders permission-denied and empty 0-issue states clearly in LIVE Jira scan', async () => {
+    const user = userEvent.setup();
+    const { service: deniedService } = createLiveBackendHarness({
+      failScanWith: 'PERMISSION_DENIED',
+    });
+
+    render(
+      <App
+        service={deniedService}
+        serviceMode="mock"
+        initialDataMode="LIVE"
+        initialScreen="register"
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByLabelText(/Accessible Jira projects/i)).toBeInTheDocument();
+    });
+    await user.click(screen.getByRole('button', { name: /Scan Jira project/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText('[PERMISSION_DENIED]')).toBeInTheDocument();
+    });
+
+    cleanup();
+
+    const { service: emptyService } = createLiveBackendHarness({
+      failScanWith: 'EMPTY',
+    });
+    render(
+      <App
+        service={emptyService}
+        serviceMode="mock"
+        initialDataMode="LIVE"
+        initialScreen="register"
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByLabelText(/Accessible Jira projects/i)).toBeInTheDocument();
+    });
+    await user.click(screen.getByRole('button', { name: /Scan Jira project/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/No issues found in PSQA/i)).toBeInTheDocument();
+    });
+  });
+});

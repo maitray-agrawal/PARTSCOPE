@@ -15,6 +15,7 @@ import {
   buildEvidenceMatrixRows,
   deriveSummaryCounts,
   filterAndSortEvidenceRows,
+  isSafeJiraUrl,
   type EvidenceMatrixFilter,
   type EvidenceMatrixRow,
   type EvidenceSortField,
@@ -502,6 +503,16 @@ export function EvidenceMatrix({
                           <div className="ps-field__hint ps-mono">
                             {row.evidenceId}
                           </div>
+                          {isSafeJiraUrl(row.url) && (
+                            <a
+                              href={row.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="ps-jira-link"
+                            >
+                              Open Jira issue ↗
+                            </a>
+                          )}
                         </td>
                         <td>
                           <div>{row.revision}</div>
@@ -605,6 +616,18 @@ export function EvidenceMatrix({
                   <p className="ps-state-block__message">
                     {inspectedDetail?.summary ?? inspectedRow.summary}
                   </p>
+                  {isSafeJiraUrl(inspectedDetail?.url ?? inspectedRow.url) && (
+                    <p style={{ margin: '4px 0' }}>
+                      <a
+                        href={(inspectedDetail?.url ?? inspectedRow.url) as string}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="ps-jira-link"
+                      >
+                        Open referenced Jira issue ↗
+                      </a>
+                    </p>
+                  )}
                   <p className="ps-dialog__boundary">
                     Read-only inspection: reviewing evidence records does not approve this change or certify safety.
                   </p>

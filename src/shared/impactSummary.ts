@@ -1,7 +1,7 @@
 import {
   CLASSIFICATION_PATH_WEAKNESS_RANK,
   EVIDENCE_SEVERITY_RANK,
-} from '../shared/constants';
+} from './constants';
 import type {
   AnalysisDataMode,
   Assessment,
@@ -13,7 +13,7 @@ import type {
   ImpactSummaryReport,
   RankedReviewItem,
   RelationshipClassification,
-} from '../shared/types';
+} from './types';
 
 const NODE_TYPE_URGENCY: Record<ImpactNodeType, number> = {
   QUALITY_INVESTIGATION: 5,

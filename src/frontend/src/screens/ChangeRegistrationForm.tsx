@@ -1,6 +1,17 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import type { ApiError } from '../../../shared/api';
-import type { Assessment, EngineeringChange } from '../../../shared/types';
+import type {
+  ApiError,
+  LiveJiraProjectSummary,
+  LivePartCandidate,
+  ScanLiveProjectRequest,
+  ScanLiveProjectResponse,
+} from '../../../shared/api';
+import { DEFAULT_LIVE_MAX_DEPTH } from '../../../shared/constants';
+import type {
+  AnalysisDataMode,
+  Assessment,
+  EngineeringChange,
+} from '../../../shared/types';
 import { StateBlock } from '../components/StateBlock';
 import { StatusBadge } from '../components/StatusBadge';
 import type { PartscopeService } from '../services';
@@ -33,7 +44,8 @@ export const EMPTY_REGISTRATION_VALUES: ChangeRegistrationValues = {
  * Pure validation helper for supplier component change registration.
  */
 export function validateChangeRegistration(
-  values: ChangeRegistrationValues
+  values: ChangeRegistrationValues,
+  options?: { requireProjectKey?: boolean }
 ): { valid: boolean; errors: ChangeRegistrationErrors } {
   const errors: ChangeRegistrationErrors = {};
   const supplier = values.supplier.trim();
@@ -64,7 +76,12 @@ export function validateChangeRegistration(
     errors.summary = 'Change summary is required.';
   }
   const normalizedProjectKey = (values.projectKey ?? '').trim().toUpperCase();
-  if (normalizedProjectKey && !PROJECT_KEY_PATTERN.test(normalizedProjectKey)) {
+  if (options?.requireProjectKey && !normalizedProjectKey) {
+    errors.projectKey = 'Select or enter an accessible Jira project key first.';
+  } else if (
+    normalizedProjectKey &&
+    !PROJECT_KEY_PATTERN.test(normalizedProjectKey)
+  ) {
     errors.projectKey =
       'Project key must be 1–20 uppercase letters, digits, or underscores starting with A–Z.';
   }
@@ -111,8 +128,66 @@ export async function submitChangeRegistration(
   return { kind: 'ok', change: res.data.change };
 }
 
+export async function submitLiveChangeRegistration(
+  service: PartscopeService,
+  values: ChangeRegistrationValues,
+  options?: {
+    maxDepth?: number;
+    partNumberPattern?: string;
+    forceRefresh?: boolean;
+  }
+): Promise<
+  | { kind: 'invalid'; errors: ChangeRegistrationErrors }
+  | { kind: 'error'; error: ApiError }
+  | { kind: 'ok'; change: EngineeringChange }
+> {
+  const validation = validateChangeRegistration(values, {
+    requireProjectKey: true,
+  });
+  if (!validation.valid) {
+    return { kind: 'invalid', errors: validation.errors };
+  }
+
+  const normalizedProjectKey = (values.projectKey ?? '').trim().toUpperCase();
+  const trimmedPattern = options?.partNumberPattern?.trim();
+  const res = await service.registerLiveChange({
+    projectKey: normalizedProjectKey,
+    supplier: values.supplier.trim(),
+    changeReference: values.changeReference.trim(),
+    oldComponentId: values.oldComponentId.trim(),
+    proposedComponentId: values.proposedComponentId.trim(),
+    summary: values.summary.trim(),
+    ...(options?.maxDepth !== undefined ? { maxDepth: options.maxDepth } : {}),
+    ...(trimmedPattern ? { partNumberPattern: trimmedPattern } : {}),
+    ...(options?.forceRefresh ? { forceRefresh: true } : {}),
+  });
+
+  if (!res.ok || !res.data) {
+    return {
+      kind: 'error',
+      error: res.error ?? {
+        code: 'INTERNAL_ERROR',
+        message: 'Unable to register live Jira engineering change.',
+      },
+    };
+  }
+
+  return { kind: 'ok', change: res.data.change };
+}
+
 export interface ChangeRegistrationFormProps {
   service: PartscopeService;
+  dataMode?: AnalysisDataMode;
+  onChangeDataMode?: (mode: AnalysisDataMode) => void;
+  projects?: LiveJiraProjectSummary[];
+  hostProjectKey?: string | null;
+  loadingProjects?: boolean;
+  projectsError?: ApiError | null;
+  onReloadProjects?: () => void;
+  scanResult?: ScanLiveProjectResponse | null;
+  scanningProject?: boolean;
+  scanError?: ApiError | null;
+  onScanProject?: (req: ScanLiveProjectRequest) => Promise<void> | void;
   initialValues?: ChangeRegistrationValues;
   initialErrors?: ChangeRegistrationErrors;
   onRegistered?: (change: EngineeringChange) => void;
@@ -122,11 +197,22 @@ export interface ChangeRegistrationFormProps {
 }
 
 /**
- * Change Registration screen for registering a supplier component substitution
- * and optionally triggering deterministic impact analysis.
+ * Change Registration screen: supports both LIVE Jira project scanning
+ * (Steps 1 & 2) and DEMO (Seeded Data) component presets without blurring them.
  */
 export function ChangeRegistrationForm({
   service,
+  dataMode = 'DEMO',
+  onChangeDataMode,
+  projects = [],
+  hostProjectKey = null,
+  loadingProjects = false,
+  projectsError = null,
+  onReloadProjects,
+  scanResult = null,
+  scanningProject = false,
+  scanError = null,
+  onScanProject,
   initialValues = EMPTY_REGISTRATION_VALUES,
   initialErrors = {},
   onRegistered,
@@ -134,7 +220,12 @@ export function ChangeRegistrationForm({
   onOpenImpact,
   onBackToCockpit,
 }: ChangeRegistrationFormProps) {
-  const [values, setValues] = useState<ChangeRegistrationValues>(initialValues);
+  const [values, setValues] = useState<ChangeRegistrationValues>(() => ({
+    ...initialValues,
+    projectKey:
+      initialValues.projectKey ||
+      (dataMode === 'LIVE' ? hostProjectKey || projects[0]?.key || '' : ''),
+  }));
   const [fieldErrors, setFieldErrors] =
     useState<ChangeRegistrationErrors>(initialErrors);
   const [submitting, setSubmitting] = useState<boolean>(false);
@@ -143,6 +234,15 @@ export function ChangeRegistrationForm({
     useState<EngineeringChange | null>(null);
   const [analyzing, setAnalyzing] = useState<boolean>(false);
   const [analysisResult, setAnalysisResult] = useState<Assessment | null>(null);
+
+  const [maxDepth, setMaxDepth] = useState<number>(DEFAULT_LIVE_MAX_DEPTH);
+  const [partNumberPattern, setPartNumberPattern] = useState<string>('');
+  const [candidateFilter, setCandidateFilter] = useState<string>('');
+  const [localScanResult, setLocalScanResult] =
+    useState<ScanLiveProjectResponse | null>(scanResult);
+  const [localScanning, setLocalScanning] = useState<boolean>(false);
+  const [localScanError, setLocalScanError] = useState<ApiError | null>(null);
+
   const mountedRef = useRef<boolean>(true);
   const inFlightSubmitRef = useRef<boolean>(false);
   const inFlightAnalyzeRef = useRef<boolean>(false);
@@ -154,11 +254,40 @@ export function ChangeRegistrationForm({
     };
   }, []);
 
+  useEffect(() => {
+    if (scanResult !== undefined) {
+      setLocalScanResult(scanResult);
+    }
+  }, [scanResult]);
+
+  useEffect(() => {
+    if (
+      dataMode === 'LIVE' &&
+      !values.projectKey &&
+      (hostProjectKey || projects[0]?.key)
+    ) {
+      setValues((prev) => ({
+        ...prev,
+        projectKey: hostProjectKey || projects[0]?.key || '',
+      }));
+    }
+  }, [dataMode, hostProjectKey, projects, values.projectKey]);
+
+  const effectiveScan = scanResult ?? localScanResult;
+  const effectiveScanning = scanningProject || localScanning;
+  const effectiveScanError = scanError ?? localScanError;
+
   const updateField = (field: keyof ChangeRegistrationValues, next: string) => {
     const nextValues = { ...values, [field]: next };
     setValues(nextValues);
-    if (fieldErrors[field] || field === 'oldComponentId' || field === 'proposedComponentId') {
-      const checked = validateChangeRegistration(nextValues);
+    if (
+      fieldErrors[field] ||
+      field === 'oldComponentId' ||
+      field === 'proposedComponentId'
+    ) {
+      const checked = validateChangeRegistration(nextValues, {
+        requireProjectKey: dataMode === 'LIVE',
+      });
       setFieldErrors((prev) => ({
         ...prev,
         [field]: checked.errors[field],
@@ -169,6 +298,92 @@ export function ChangeRegistrationForm({
     }
   };
 
+  const handleScanProject = async (forceRefresh = false) => {
+    const projectKey = (values.projectKey ?? '').trim().toUpperCase();
+    if (!PROJECT_KEY_PATTERN.test(projectKey)) {
+      setFieldErrors((prev) => ({
+        ...prev,
+        projectKey:
+          'Enter a valid uppercase Jira project key (e.g. ENG, PSQA) before scanning.',
+      }));
+      return;
+    }
+
+    setFieldErrors((prev) => ({ ...prev, projectKey: undefined }));
+    const req: ScanLiveProjectRequest = {
+      projectKey,
+      forceRefresh,
+      ...(partNumberPattern.trim()
+        ? { partNumberPattern: partNumberPattern.trim() }
+        : {}),
+    };
+
+    if (onScanProject) {
+      await onScanProject(req);
+      return;
+    }
+
+    setLocalScanning(true);
+    setLocalScanError(null);
+    try {
+      const res = await service.scanLiveProject(req);
+      if (!mountedRef.current) return;
+      if (!res.ok || !res.data) {
+        setLocalScanResult(null);
+        setLocalScanError(
+          res.error ?? {
+            code: 'JIRA_API_ERROR',
+            message: 'Unable to scan Jira project.',
+          }
+        );
+        return;
+      }
+      setLocalScanResult(res.data);
+    } catch (err: unknown) {
+      if (!mountedRef.current) return;
+      setLocalScanResult(null);
+      setLocalScanError({
+        code: 'INTERNAL_ERROR',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Unexpected error scanning Jira project.',
+      });
+    } finally {
+      if (mountedRef.current) {
+        setLocalScanning(false);
+      }
+    }
+  };
+
+  const handlePickCandidate = (candidate: LivePartCandidate) => {
+    setValues((prev) => {
+      const next: ChangeRegistrationValues = {
+        ...prev,
+        oldComponentId: candidate.id,
+        changeReference: prev.changeReference.trim()
+          ? prev.changeReference
+          : `ECN-${candidate.code}`,
+        summary: prev.summary.trim()
+          ? prev.summary
+          : `Assess engineering impact of changing ${candidate.code} (${candidate.name}) in Jira project ${
+              (prev.projectKey ?? '').trim().toUpperCase() || 'LIVE'
+            }.`,
+      };
+      const checked = validateChangeRegistration(next, {
+        requireProjectKey: dataMode === 'LIVE',
+      });
+      setFieldErrors((errs) => ({
+        ...errs,
+        oldComponentId: checked.errors.oldComponentId,
+        proposedComponentId: checked.errors.proposedComponentId,
+        changeReference: checked.errors.changeReference,
+        summary: checked.errors.summary,
+      }));
+      return next;
+    });
+  };
+
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (inFlightSubmitRef.current || submitting) return;
@@ -177,7 +392,13 @@ export function ChangeRegistrationForm({
     setSubmitting(true);
 
     try {
-      const result = await submitChangeRegistration(service, values);
+      const result =
+        dataMode === 'LIVE'
+          ? await submitLiveChangeRegistration(service, values, {
+              maxDepth,
+              partNumberPattern: partNumberPattern.trim() || undefined,
+            })
+          : await submitChangeRegistration(service, values);
       if (!mountedRef.current) return;
 
       if (result.kind === 'invalid') {
@@ -249,9 +470,7 @@ export function ChangeRegistrationForm({
     }
   };
 
-  const applySample = (
-    sample: ChangeRegistrationValues
-  ) => {
+  const applySample = (sample: ChangeRegistrationValues) => {
     setValues(sample);
     setFieldErrors({});
     setApiError(null);
@@ -259,56 +478,339 @@ export function ChangeRegistrationForm({
     setAnalysisResult(null);
   };
 
+  const filteredCandidates = (effectiveScan?.candidates ?? [])
+    .filter((c) => {
+      const q = candidateFilter.trim().toLowerCase();
+      if (!q) return true;
+      return (
+        c.code.toLowerCase().includes(q) ||
+        c.name.toLowerCase().includes(q) ||
+        (c.issueKey ?? '').toLowerCase().includes(q)
+      );
+    })
+    .slice(0, 18);
+
   return (
     <section className="ps-card" aria-label="Change Registration">
       <div className="ps-section-header">
         <div>
-          <h2 className="ps-section-header__title">Register Supplier Change</h2>
+          <div className="ps-finding-row__title">
+            <h2 className="ps-section-header__title">
+              {dataMode === 'LIVE'
+                ? 'Step 1 & 2 — Select Jira Project & Changed Part'
+                : 'Register Component Change'}
+            </h2>
+            <span
+              className={`ps-badge ${
+                dataMode === 'LIVE' ? 'ps-badge--confirmed' : 'ps-badge--potential'
+              }`}
+            >
+              {dataMode === 'LIVE' ? 'LIVE Jira Project' : 'DEMO (Seeded Data)'}
+            </span>
+          </div>
           <p className="ps-section-header__desc">
-            Submit a synthetic component change notice to run deterministic impact and evidence analysis.
+            {dataMode === 'LIVE'
+              ? 'Scan your real Jira project issues, links, components, labels, and part numbers to compute deterministic downstream impact.'
+              : 'Use the seeded P-204 → P-204B or P-999 → P-999B synthetic datasets to verify PARTSCOPE rules without touching Jira issues.'}
           </p>
         </div>
-        {onBackToCockpit && (
-          <button type="button" className="ps-btn" onClick={onBackToCockpit}>
-            Back to Cockpit
-          </button>
-        )}
+        <div className="ps-row-actions">
+          {onChangeDataMode && (
+            <button
+              type="button"
+              className="ps-btn"
+              onClick={() =>
+                onChangeDataMode(dataMode === 'LIVE' ? 'DEMO' : 'LIVE')
+              }
+            >
+              Switch to {dataMode === 'LIVE' ? 'DEMO (Seeded Data)' : 'LIVE Jira Project'}
+            </button>
+          )}
+          {onBackToCockpit && (
+            <button type="button" className="ps-btn" onClick={onBackToCockpit}>
+              Back to Cockpit
+            </button>
+          )}
+        </div>
       </div>
 
-      <div className="ps-row-actions" style={{ marginBottom: '14px' }}>
-        <button
-          type="button"
-          className="ps-btn"
-          onClick={() =>
-            applySample({
-              supplier: 'Kestrel Connect Systems',
-              changeReference: 'PCN-2026-204B-NEW',
-              oldComponentId: 'P-204',
-              proposedComponentId: 'P-204B',
-              summary:
-                'Replacement connector P-204B with updated housing retention latch.',
-            })
-          }
+      {dataMode === 'LIVE' && (
+        <div
+          className="ps-card"
+          style={{
+            marginBottom: '16px',
+            backgroundColor: 'var(--ps-surface-subtle)',
+          }}
+          aria-label="Live Jira project scanner"
         >
-          Fill P-204 → P-204B example
-        </button>
-        <button
-          type="button"
-          className="ps-btn"
-          onClick={() =>
-            applySample({
-              supplier: 'Meridian Fasteners',
-              changeReference: 'PCN-2026-999B-NEW',
-              oldComponentId: 'P-999',
-              proposedComponentId: 'P-999B',
-              summary:
-                'Surface finish revision on isolated bracket clip P-999 (no-impact check).',
-            })
-          }
-        >
-          Fill P-999 → P-999B (no-impact) example
-        </button>
-      </div>
+          <h3 className="ps-section-header__title" style={{ fontSize: '15px' }}>
+            Step 1 — Select Jira project to inspect
+          </h3>
+
+          {loadingProjects && (
+            <StateBlock
+              kind="loading"
+              title="Loading accessible Jira projects…"
+              message="Querying Jira projects visible to your signed-in account."
+            />
+          )}
+
+          {!loadingProjects && projectsError && (
+            <div style={{ marginBottom: '10px' }}>
+              <StateBlock
+                kind="error"
+                error={projectsError}
+                actionLabel={onReloadProjects ? 'Retry project list' : undefined}
+                onAction={onReloadProjects}
+              />
+            </div>
+          )}
+
+          <div className="ps-form-grid" style={{ marginTop: '8px' }}>
+            {projects.length > 0 && (
+              <div className="ps-field">
+                <label className="ps-field__label" htmlFor="live-project-select">
+                  Accessible Jira projects
+                </label>
+                <select
+                  id="live-project-select"
+                  className="ps-select"
+                  value={values.projectKey ?? ''}
+                  onChange={(e) => updateField('projectKey', e.target.value)}
+                >
+                  <option value="">Select a Jira project…</option>
+                  {projects.map((proj) => (
+                    <option key={proj.key} value={proj.key}>
+                      {proj.key} — {proj.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <div className="ps-field">
+              <label className="ps-field__label" htmlFor="reg-project-key">
+                Jira project key *
+              </label>
+              <div className="ps-row-actions">
+                <input
+                  id="reg-project-key"
+                  name="projectKey"
+                  type="text"
+                  className="ps-input ps-mono"
+                  style={{ maxWidth: '220px' }}
+                  value={values.projectKey ?? ''}
+                  onChange={(e) =>
+                    updateField('projectKey', e.target.value.toUpperCase())
+                  }
+                  aria-invalid={Boolean(fieldErrors.projectKey)}
+                  aria-describedby={
+                    fieldErrors.projectKey
+                      ? 'reg-project-key-error reg-project-key-hint'
+                      : 'reg-project-key-hint'
+                  }
+                  placeholder="e.g. PSQA or ENG"
+                />
+                <button
+                  type="button"
+                  className="ps-btn ps-btn-primary"
+                  disabled={effectiveScanning}
+                  onClick={() => void handleScanProject(false)}
+                >
+                  {effectiveScanning ? 'Scanning Jira…' : 'Scan Jira project'}
+                </button>
+                {effectiveScan && (
+                  <button
+                    type="button"
+                    className="ps-btn"
+                    disabled={effectiveScanning}
+                    onClick={() => void handleScanProject(true)}
+                  >
+                    Refresh
+                  </button>
+                )}
+              </div>
+              <span id="reg-project-key-hint" className="ps-field__hint">
+                Reads issues via Jira REST API using your permissions (zero writes).
+              </span>
+              {fieldErrors.projectKey && (
+                <p id="reg-project-key-error" className="ps-field__error" role="alert">
+                  {fieldErrors.projectKey}
+                </p>
+              )}
+            </div>
+          </div>
+
+          <details style={{ marginTop: '8px' }}>
+            <summary style={{ cursor: 'pointer', fontSize: '12px', fontWeight: 600 }}>
+              Advanced scan options (depth &amp; part-number regex)
+            </summary>
+            <div className="ps-form-grid" style={{ marginTop: '8px' }}>
+              <div className="ps-field">
+                <label className="ps-field__label" htmlFor="live-max-depth">
+                  Max traversal depth (1–6)
+                </label>
+                <input
+                  id="live-max-depth"
+                  type="number"
+                  min={1}
+                  max={6}
+                  className="ps-input"
+                  style={{ maxWidth: '140px' }}
+                  value={maxDepth}
+                  onChange={(e) => {
+                    const n = Number(e.target.value);
+                    if (Number.isFinite(n)) {
+                      setMaxDepth(Math.max(1, Math.min(6, Math.floor(n))));
+                    }
+                  }}
+                />
+              </div>
+              <div className="ps-field">
+                <label className="ps-field__label" htmlFor="live-part-regex">
+                  Part-number pattern (optional regex)
+                </label>
+                <input
+                  id="live-part-regex"
+                  type="text"
+                  className="ps-input ps-mono"
+                  value={partNumberPattern}
+                  onChange={(e) => setPartNumberPattern(e.target.value)}
+                  placeholder="Default extracts P-204, BRK-450, PN1234 tokens"
+                />
+              </div>
+            </div>
+          </details>
+
+          {effectiveScanning && (
+            <div style={{ marginTop: '10px' }}>
+              <StateBlock
+                kind="loading"
+                title="Scanning Jira project…"
+                message={`Fetching issues, links, components, and labels from ${values.projectKey}.`}
+              />
+            </div>
+          )}
+
+          {!effectiveScanning && effectiveScanError && (
+            <div style={{ marginTop: '10px' }}>
+              <StateBlock
+                kind="error"
+                error={effectiveScanError}
+                actionLabel="Retry scan"
+                onAction={() => void handleScanProject(true)}
+              />
+            </div>
+          )}
+
+          {!effectiveScanning && !effectiveScanError && effectiveScan && (
+            <div style={{ marginTop: '12px' }}>
+              {effectiveScan.issueCount === 0 ? (
+                <StateBlock
+                  kind="empty"
+                  title={`No issues found in ${effectiveScan.project.key}`}
+                  message="This Jira project currently has 0 issues (or none visible to your user). Create issues with links/part codes, pick another project, or switch to DEMO mode."
+                />
+              ) : (
+                <>
+                  <div className="ps-success-banner" role="status">
+                    <strong>
+                      Scanned {effectiveScan.project.key} ({effectiveScan.project.name}):
+                    </strong>{' '}
+                    {effectiveScan.issueCount} issue(s) · {effectiveScan.candidates.length}{' '}
+                    selectable part/issue candidate(s) · {effectiveScan.dependencyCount}{' '}
+                    detected link(s){effectiveScan.truncated ? ' (capped)' : ''}.
+                    {effectiveScan.warnings.length > 0 && (
+                      <div className="ps-field__hint" style={{ marginTop: '4px' }}>
+                        {effectiveScan.warnings[0]}
+                      </div>
+                    )}
+                  </div>
+
+                  {effectiveScan.candidates.length > 0 && (
+                    <div style={{ marginTop: '10px' }}>
+                      <div className="ps-field__label">
+                        Step 2 quick-pick — Detected parts, components &amp; Jira issues:
+                      </div>
+                      <input
+                        type="search"
+                        aria-label="Filter scanned part candidates"
+                        className="ps-input"
+                        style={{ maxWidth: '320px', marginTop: '4px' }}
+                        value={candidateFilter}
+                        onChange={(e) => setCandidateFilter(e.target.value)}
+                        placeholder="Filter candidates by key or part code…"
+                      />
+                      <div className="ps-candidate-list">
+                        {filteredCandidates.map((cand) => (
+                          <button
+                            key={cand.id}
+                            type="button"
+                            className="ps-candidate-chip"
+                            aria-pressed={values.oldComponentId === cand.id}
+                            onClick={() => handlePickCandidate(cand)}
+                            title={`${cand.sourceKind}: ${cand.name}`}
+                          >
+                            <span className="ps-mono">{cand.code}</span>
+                            <span className="ps-field__hint">
+                              ({cand.sourceKind === 'PART_TOKEN'
+                                ? 'Part'
+                                : cand.sourceKind === 'JIRA_COMPONENT'
+                                  ? 'Component'
+                                  : 'Issue'}
+                              {cand.linkedIssueCount > 0
+                                ? ` · ${cand.linkedIssueCount}`
+                                : ''}
+                              )
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {dataMode === 'DEMO' && (
+        <div className="ps-row-actions" style={{ marginBottom: '14px' }}>
+          <button
+            type="button"
+            className="ps-btn"
+            onClick={() =>
+              applySample({
+                supplier: 'Kestrel Connect Systems',
+                changeReference: 'PCN-2026-204B-NEW',
+                oldComponentId: 'P-204',
+                proposedComponentId: 'P-204B',
+                summary:
+                  'Replacement connector P-204B with updated housing retention latch.',
+              })
+            }
+          >
+            Fill P-204 → P-204B example
+          </button>
+          <button
+            type="button"
+            className="ps-btn"
+            onClick={() =>
+              applySample({
+                supplier: 'Meridian Fasteners',
+                changeReference: 'PCN-2026-999B-NEW',
+                oldComponentId: 'P-999',
+                proposedComponentId: 'P-999B',
+                summary:
+                  'Surface finish revision on isolated bracket clip P-999 (no-impact check).',
+              })
+            }
+          >
+            Fill P-999 → P-999B (no-impact) example
+          </button>
+        </div>
+      )}
 
       {apiError && (
         <div style={{ marginBottom: '14px' }}>
@@ -376,7 +878,7 @@ export function ChangeRegistrationForm({
         <div className="ps-form-grid">
           <div className="ps-field">
             <label className="ps-field__label" htmlFor="reg-old-part">
-              Old part *
+              {dataMode === 'LIVE' ? 'Old part or Jira issue *' : 'Old part *'}
             </label>
             <input
               id="reg-old-part"
@@ -391,10 +893,16 @@ export function ChangeRegistrationForm({
                   ? 'reg-old-part-error reg-old-part-hint'
                   : 'reg-old-part-hint'
               }
-              placeholder="e.g. P-204 or P-999"
+              placeholder={
+                dataMode === 'LIVE'
+                  ? 'Select above or enter Jira key / part code'
+                  : 'e.g. P-204 or P-999'
+              }
             />
             <span id="reg-old-part-hint" className="ps-field__hint">
-              Enter component code or ID (synthetic demo parts: P-204, P-999).
+              {dataMode === 'LIVE'
+                ? 'Choose a scanned issue key, component, or extracted part code.'
+                : 'Enter component code or ID (synthetic demo parts: P-204, P-999).'}
             </span>
             {fieldErrors.oldComponentId && (
               <p id="reg-old-part-error" className="ps-field__error" role="alert">
@@ -420,10 +928,12 @@ export function ChangeRegistrationForm({
                   ? 'reg-proposed-part-error reg-proposed-part-hint'
                   : 'reg-proposed-part-hint'
               }
-              placeholder="e.g. P-204B or P-999B"
+              placeholder="e.g. P-204B or NEW-REV-B"
             />
             <span id="reg-proposed-part-hint" className="ps-field__hint">
-              Must differ from old part (synthetic replacements: P-204B, P-999B).
+              {dataMode === 'LIVE'
+                ? 'Enter replacement part identifier (need not already exist in Jira).'
+                : 'Must differ from old part (synthetic replacements: P-204B, P-999B).'}
             </span>
             {fieldErrors.proposedComponentId && (
               <p
@@ -437,35 +947,39 @@ export function ChangeRegistrationForm({
           </div>
         </div>
 
-        <div className="ps-field">
-          <label className="ps-field__label" htmlFor="reg-project-key">
-            Target Jira project key (optional)
-          </label>
-          <input
-            id="reg-project-key"
-            name="projectKey"
-            type="text"
-            className="ps-input ps-mono"
-            style={{ maxWidth: '320px' }}
-            value={values.projectKey ?? ''}
-            onChange={(e) => updateField('projectKey', e.target.value.toUpperCase())}
-            aria-invalid={Boolean(fieldErrors.projectKey)}
-            aria-describedby={
-              fieldErrors.projectKey
-                ? 'reg-project-key-error reg-project-key-hint'
-                : 'reg-project-key-hint'
-            }
-            placeholder="e.g. ENG, KAN"
-          />
-          <span id="reg-project-key-hint" className="ps-field__hint">
-            Leave blank to specify an existing Jira project key later in Decision Room.
-          </span>
-          {fieldErrors.projectKey && (
-            <p id="reg-project-key-error" className="ps-field__error" role="alert">
-              {fieldErrors.projectKey}
-            </p>
-          )}
-        </div>
+        {dataMode === 'DEMO' && (
+          <div className="ps-field">
+            <label className="ps-field__label" htmlFor="reg-project-key">
+              Target Jira project key (optional)
+            </label>
+            <input
+              id="reg-project-key"
+              name="projectKey"
+              type="text"
+              className="ps-input ps-mono"
+              style={{ maxWidth: '320px' }}
+              value={values.projectKey ?? ''}
+              onChange={(e) =>
+                updateField('projectKey', e.target.value.toUpperCase())
+              }
+              aria-invalid={Boolean(fieldErrors.projectKey)}
+              aria-describedby={
+                fieldErrors.projectKey
+                  ? 'reg-project-key-error reg-project-key-hint'
+                  : 'reg-project-key-hint'
+              }
+              placeholder="e.g. ENG, KAN"
+            />
+            <span id="reg-project-key-hint" className="ps-field__hint">
+              Leave blank to specify an existing Jira project key later in Decision Room.
+            </span>
+            {fieldErrors.projectKey && (
+              <p id="reg-project-key-error" className="ps-field__error" role="alert">
+                {fieldErrors.projectKey}
+              </p>
+            )}
+          </div>
+        )}
 
         <div className="ps-field">
           <label className="ps-field__label" htmlFor="reg-summary">
@@ -515,8 +1029,9 @@ export function ChangeRegistrationForm({
             <StatusBadge status={registeredChange.status} prefix="Change status" />
           </div>
           <p className="ps-state-block__message">
-            Substitution: <span className="ps-mono">{registeredChange.oldComponentId}</span>{' '}
-            → <span className="ps-mono">{registeredChange.proposedComponentId}</span>
+            Substitution:{' '}
+            <span className="ps-mono">{registeredChange.oldComponentId}</span> →{' '}
+            <span className="ps-mono">{registeredChange.proposedComponentId}</span>
           </p>
 
           {!analysisResult ? (

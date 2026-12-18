@@ -9,6 +9,7 @@ import type {
 } from '../../../shared/types';
 import { EvidenceChip } from '../components/EvidenceChip';
 import { FindingRow } from '../components/FindingRow';
+import { ImpactSummaryCard } from '../components/ImpactSummaryCard';
 import { StateBlock } from '../components/StateBlock';
 import { StatusBadge } from '../components/StatusBadge';
 import type { PartscopeService } from '../services';
@@ -16,6 +17,7 @@ import {
   buildDependencyGraphModel,
   deriveSummaryCounts,
   groupFindingsByType,
+  isSafeJiraUrl,
   type GraphNodeView,
 } from '../utils/assessmentSelectors';
 
@@ -455,7 +457,15 @@ export function ImpactExplorer({
           message={`Component ${change.oldComponentId} has 0 downstream vehicle variants, specifications, validation procedures, or quality investigations in the active dataset.`}
         />
       ) : (
-        <div className="ps-split-layout">
+        <>
+          <div style={{ marginBottom: '14px' }}>
+            <ImpactSummaryCard
+              assessment={assessment}
+              change={change}
+              onSelectFinding={(fid) => setSelectedFindingId(fid)}
+            />
+          </div>
+          <div className="ps-split-layout">
           <div>
             {viewMode === 'graph' && (
               <div className="ps-graph-wrap" role="region" aria-label="Dependency graph">
@@ -713,6 +723,18 @@ export function ImpactExplorer({
                                   {record.conflictingWithIds.join(', ')}
                                 </div>
                               )}
+                            {isSafeJiraUrl(record?.url) && (
+                              <div style={{ marginTop: '4px' }}>
+                                <a
+                                  href={record.url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="ps-jira-link"
+                                >
+                                  Open Jira citation ({record.sourceReference.split(' ')[0]}) ↗
+                                </a>
+                              </div>
+                            )}
                           </li>
                         );
                       })}
@@ -738,7 +760,8 @@ export function ImpactExplorer({
               </p>
             )}
           </aside>
-        </div>
+          </div>
+        </>
       )}
     </section>
   );

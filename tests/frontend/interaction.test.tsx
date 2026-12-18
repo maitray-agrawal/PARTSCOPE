@@ -119,10 +119,10 @@ describe('[ui-interaction] PARTSCOPE React Screens, Accessibility & Backend Cont
     );
 
     await waitFor(() => {
-      expect(
-        screen.getByText(/Dataset: 12 nodes \(VALID\)/i)
-      ).toBeInTheDocument();
+      expect(screen.getByText(/12 nodes \(VALID\)/i)).toBeInTheDocument();
     });
+    expect(screen.getByText(/Diagnostics/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Mode: MOCK/i)).not.toBeInTheDocument();
     expect(screen.getByText(/No engineering changes registered/i)).toBeInTheDocument();
 
     // Rerendering App with same service does not re-trigger initial listChanges load

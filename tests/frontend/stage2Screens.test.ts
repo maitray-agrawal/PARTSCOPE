@@ -140,12 +140,18 @@ function makeSampleAssessment(
 }
 
 describe('Stage 2 App shell, Engineering Cockpit, and Change Registration', () => {
-  it('renders App shell with skip-to-content link, navigation, and service mode indicator', () => {
+  it('renders App shell with skip-to-content link, guided 4-step workflow bar, mode toggle, and collapsible Diagnostics', () => {
     const svc = createMockService({ delayMs: 0 });
     const html = render(App, { service: svc, serviceMode: 'mock' });
     expect(html).toContain('Skip to main content');
     expect(html).toContain('href="#main-content"');
-    expect(html).toContain('Mode: MOCK');
+    expect(html).toContain('LIVE Jira Project');
+    expect(html).toContain('DEMO (Seeded Data)');
+    expect(html).toContain('Select project');
+    expect(html).toContain('Choose changed part');
+    expect(html).toContain('Review findings');
+    expect(html).toContain('Approve &amp; create Jira tasks');
+    expect(html).toContain('Diagnostics');
     expect(html).toContain('Engineering Cockpit');
     expect(html).toContain('Register Change');
     expect(html).toContain('Decision support only');

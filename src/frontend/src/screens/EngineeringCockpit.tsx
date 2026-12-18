@@ -1,5 +1,5 @@
 import type { ApiError } from '../../../shared/api';
-import type { Assessment, EngineeringChange } from '../../../shared/types';
+import type { AnalysisDataMode, Assessment, EngineeringChange } from '../../../shared/types';
 import { StateBlock } from '../components/StateBlock';
 import { StatusBadge } from '../components/StatusBadge';
 import {
@@ -11,6 +11,7 @@ export interface EngineeringCockpitProps {
   changes: EngineeringChange[];
   assessmentsByChangeId: Record<string, Assessment | undefined>;
   selectedChangeId: string | null;
+  dataMode?: AnalysisDataMode;
   loading: boolean;
   error: ApiError | null;
   actionError?: ApiError | null;
@@ -31,6 +32,7 @@ export function EngineeringCockpit({
   changes,
   assessmentsByChangeId,
   selectedChangeId,
+  dataMode = 'LIVE',
   loading,
   error,
   actionError = null,
@@ -88,7 +90,11 @@ export function EngineeringCockpit({
         <StateBlock
           kind="empty"
           title="No engineering changes registered"
-          message="Register a supplier component change (for example P-204 to P-204B) to run deterministic impact analysis."
+          message={
+            dataMode === 'LIVE'
+              ? 'Select a Jira project and choose a changed part or issue to run live dependency analysis, or switch to DEMO to explore seeded scenarios.'
+              : 'Register a seeded synthetic change (for example P-204 to P-204B) to inspect impact analysis.'
+          }
           actionLabel="Register change"
           onAction={onRegisterChange}
         />
@@ -165,7 +171,19 @@ export function EngineeringCockpit({
                         <div className="ps-mono">
                           <strong>{change.changeReference}</strong>
                         </div>
-                        <div className="ps-field__hint ps-mono">{change.id}</div>
+                        <div style={{ marginTop: '4px' }}>
+                          <span
+                            className={`ps-badge ${
+                              change.mode === 'LIVE'
+                                ? 'ps-badge--confirmed'
+                                : 'ps-badge--potential'
+                            }`}
+                          >
+                            {change.mode === 'LIVE'
+                              ? `LIVE${change.projectKey ? ` · ${change.projectKey}` : ''}`
+                              : 'DEMO'}
+                          </span>
+                        </div>
                       </td>
                       <td>
                         <div className="ps-mono">

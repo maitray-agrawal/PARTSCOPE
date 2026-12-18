@@ -1,6 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ApiError, AppHealthResponse } from '../../shared/api';
-import type { Assessment, EngineeringChange } from '../../shared/types';
+import type {
+  ApiError,
+  AppHealthResponse,
+  LiveJiraProjectSummary,
+  ScanLiveProjectRequest,
+  ScanLiveProjectResponse,
+} from '../../shared/api';
+import type {
+  AnalysisDataMode,
+  Assessment,
+  EngineeringChange,
+} from '../../shared/types';
 import { ChangeRegistrationForm } from './screens/ChangeRegistrationForm';
 import { DecisionRoom } from './screens/DecisionRoom';
 import { EngineeringCockpit } from './screens/EngineeringCockpit';
@@ -73,15 +83,20 @@ export interface AppProps {
   service?: PartscopeService;
   serviceMode?: ServiceMode;
   initialScreen?: ScreenId;
+  initialDataMode?: AnalysisDataMode;
 }
 
 export function App({
   service = partscopeService,
   serviceMode = DEFAULT_SERVICE_MODE,
   initialScreen = 'cockpit',
+  initialDataMode,
 }: AppProps) {
   const [activeScreen, setActiveScreen] = useState<ScreenId>(() =>
     readHashScreen(initialScreen)
+  );
+  const [dataMode, setDataMode] = useState<AnalysisDataMode>(
+    initialDataMode ?? (serviceMode === 'forge' ? 'LIVE' : 'DEMO')
   );
   const [health, setHealth] = useState<AppHealthResponse | null>(null);
   const [healthError, setHealthError] = useState<ApiError | null>(null);
@@ -96,9 +111,22 @@ export function App({
   const [analyzingChangeId, setAnalyzingChangeId] = useState<string | null>(null);
   const [evidenceSearchPreset, setEvidenceSearchPreset] = useState<string>('');
 
+  const [projects, setProjects] = useState<LiveJiraProjectSummary[]>([]);
+  const [hostProjectKey, setHostProjectKey] = useState<string | null>(null);
+  const [loadingProjects, setLoadingProjects] = useState<boolean>(false);
+  const [projectsError, setProjectsError] = useState<ApiError | null>(null);
+  const [scanResult, setScanResult] = useState<ScanLiveProjectResponse | null>(
+    null
+  );
+  const [scanningProject, setScanningProject] = useState<boolean>(false);
+  const [scanError, setScanError] = useState<ApiError | null>(null);
+
   const mountedRef = useRef<boolean>(true);
   const workspaceReqSeqRef = useRef<number>(0);
+  const projectsReqSeqRef = useRef<number>(0);
+  const scanReqSeqRef = useRef<number>(0);
   const analyzeInFlightRef = useRef<boolean>(false);
+  const projectsLoadedRef = useRef<boolean>(false);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -116,6 +144,86 @@ export function App({
       window.location.hash = screen;
     }
   }, []);
+
+  const loadProjects = useCallback(async () => {
+    const seq = ++projectsReqSeqRef.current;
+    setLoadingProjects(true);
+    setProjectsError(null);
+
+    try {
+      const res = await service.listProjects();
+      if (!mountedRef.current || projectsReqSeqRef.current !== seq) return;
+      if (!res.ok || !res.data) {
+        setProjectsError(
+          res.error ?? {
+            code: 'JIRA_API_ERROR',
+            message: 'Unable to list accessible Jira projects.',
+          }
+        );
+        return;
+      }
+      setProjects(res.data.projects);
+      setHostProjectKey(res.data.hostProjectKey ?? null);
+    } catch (err: unknown) {
+      if (!mountedRef.current || projectsReqSeqRef.current !== seq) return;
+      setProjectsError({
+        code: 'INTERNAL_ERROR',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Unexpected error loading Jira projects.',
+      });
+    } finally {
+      if (mountedRef.current && projectsReqSeqRef.current === seq) {
+        setLoadingProjects(false);
+      }
+    }
+  }, [service]);
+
+  const handleScanProject = useCallback(
+    async (req: ScanLiveProjectRequest) => {
+      const seq = ++scanReqSeqRef.current;
+      setScanningProject(true);
+      setScanError(null);
+      try {
+        const res = await service.scanLiveProject(req);
+        if (!mountedRef.current || scanReqSeqRef.current !== seq) return;
+        if (!res.ok || !res.data) {
+          setScanResult(null);
+          setScanError(
+            res.error ?? {
+              code: 'JIRA_API_ERROR',
+              message: `Failed to scan Jira project ${req.projectKey}.`,
+            }
+          );
+          return;
+        }
+        setScanResult(res.data);
+      } catch (err: unknown) {
+        if (!mountedRef.current || scanReqSeqRef.current !== seq) return;
+        setScanResult(null);
+        setScanError({
+          code: 'INTERNAL_ERROR',
+          message:
+            err instanceof Error
+              ? err.message
+              : 'Unexpected error scanning Jira project.',
+        });
+      } finally {
+        if (mountedRef.current && scanReqSeqRef.current === seq) {
+          setScanningProject(false);
+        }
+      }
+    },
+    [service]
+  );
+
+  useEffect(() => {
+    if (dataMode === 'LIVE' && !projectsLoadedRef.current) {
+      projectsLoadedRef.current = true;
+      void loadProjects();
+    }
+  }, [dataMode, loadProjects]);
 
   const handleAssessmentLoaded = useCallback(
     (changeId: string, assessment: Assessment) => {
@@ -267,7 +375,12 @@ export function App({
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const onHashChange = () => {
-      setActiveScreen(readHashScreen('cockpit'));
+      const raw = window.location.hash.replace(/^#/, '');
+      if (!raw) return;
+      const match = NAV_ITEMS.find((item) => item.id === raw);
+      if (match) {
+        setActiveScreen(match.id);
+      }
     };
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
@@ -343,6 +456,29 @@ export function App({
     ? assessmentsByChangeId[activeChange.id]
     : undefined;
 
+  const projectSelected = Boolean(
+    dataMode === 'DEMO' || scanResult || hostProjectKey || activeChange?.projectKey
+  );
+  const partSelected = Boolean(activeChange);
+  const findingsReviewed = Boolean(activeCachedAssessment);
+  const remediationDone = Boolean(
+    activeCachedAssessment &&
+      activeCachedAssessment.createdJiraIssueKeys.length > 0
+  );
+
+  const currentStep =
+    activeScreen === 'decision'
+      ? 4
+      : activeScreen === 'impact' || activeScreen === 'evidence'
+        ? 3
+        : activeScreen === 'register'
+          ? projectSelected && dataMode === 'LIVE'
+            ? 2
+            : 1
+          : partSelected
+            ? 3
+            : 1;
+
   return (
     <div className="ps-app-shell">
       <a className="ps-skip-link" href="#main-content">
@@ -353,14 +489,28 @@ export function App({
         <div className="ps-header__brand">
           <div className="ps-header__title-row">
             <h1 className="ps-header__title">PARTSCOPE</h1>
-            <span
-              className={`ps-badge ${
-                serviceMode === 'forge' ? 'ps-badge--confirmed' : 'ps-badge--potential'
-              }`}
-              aria-label={`Active service mode: ${serviceMode}`}
+            <div
+              className="ps-mode-switcher"
+              role="group"
+              aria-label="Analysis data mode"
             >
-              Mode: {serviceMode.toUpperCase()}
-            </span>
+              <button
+                type="button"
+                className="ps-mode-switcher__btn"
+                aria-pressed={dataMode === 'LIVE'}
+                onClick={() => setDataMode('LIVE')}
+              >
+                LIVE Jira Project
+              </button>
+              <button
+                type="button"
+                className="ps-mode-switcher__btn"
+                aria-pressed={dataMode === 'DEMO'}
+                onClick={() => setDataMode('DEMO')}
+              >
+                DEMO (Seeded Data)
+              </button>
+            </div>
           </div>
           <p className="ps-header__subtitle">
             Automotive Engineering Change Intelligence — Evidence-Backed Decision Support
@@ -368,23 +518,15 @@ export function App({
         </div>
 
         <div className="ps-header__status">
-          {health ? (
-            <span
-              className="ps-health-pill"
-              title={
-                health.activeDatasetId
-                  ? `${health.activeDatasetId} v${health.activeDatasetVersion ?? '1.0.0'}`
-                  : health.service
-              }
-            >
-              Dataset: {health.datasetNodeCount} nodes ({health.datasetValidationStatus ?? 'READY'})
+          {dataMode === 'LIVE' && (scanResult?.project.key || hostProjectKey) && (
+            <span className="ps-health-pill ps-mono">
+              Project: {scanResult?.project.key ?? hostProjectKey}
             </span>
-          ) : healthError ? (
-            <span className="ps-health-pill" role="status">
-              Health: {healthError.code}
+          )}
+          {dataMode === 'DEMO' && (
+            <span className="ps-badge ps-badge--potential">
+              DEMO — Synthetic Catalog
             </span>
-          ) : (
-            <span className="ps-health-pill">Checking service…</span>
           )}
           {activeChange && (
             <span className="ps-health-pill ps-mono">
@@ -393,6 +535,59 @@ export function App({
           )}
         </div>
       </header>
+
+      <nav aria-label="Guided workflow steps">
+        <ol className="ps-stepper">
+          <li>
+            <button
+              type="button"
+              className="ps-stepper__btn"
+              aria-current={currentStep === 1 ? 'step' : undefined}
+              data-complete={projectSelected ? 'true' : 'false'}
+              onClick={() => navigate('register')}
+            >
+              <span className="ps-stepper__num">1</span>
+              <span>Select project</span>
+            </button>
+          </li>
+          <li>
+            <button
+              type="button"
+              className="ps-stepper__btn"
+              aria-current={currentStep === 2 ? 'step' : undefined}
+              data-complete={partSelected ? 'true' : 'false'}
+              onClick={() => navigate('register')}
+            >
+              <span className="ps-stepper__num">2</span>
+              <span>Choose changed part</span>
+            </button>
+          </li>
+          <li>
+            <button
+              type="button"
+              className="ps-stepper__btn"
+              aria-current={currentStep === 3 ? 'step' : undefined}
+              data-complete={findingsReviewed ? 'true' : 'false'}
+              onClick={() => navigate('impact')}
+            >
+              <span className="ps-stepper__num">3</span>
+              <span>Review findings</span>
+            </button>
+          </li>
+          <li>
+            <button
+              type="button"
+              className="ps-stepper__btn"
+              aria-current={currentStep === 4 ? 'step' : undefined}
+              data-complete={remediationDone ? 'true' : 'false'}
+              onClick={() => navigate('decision')}
+            >
+              <span className="ps-stepper__num">4</span>
+              <span>Approve &amp; create Jira tasks</span>
+            </button>
+          </li>
+        </ol>
+      </nav>
 
       <nav className="ps-nav" aria-label="PARTSCOPE screens">
         {NAV_ITEMS.map((item) => (
@@ -418,6 +613,7 @@ export function App({
             changes={changes}
             assessmentsByChangeId={assessmentsByChangeId}
             selectedChangeId={selectedChangeId}
+            dataMode={dataMode}
             loading={loadingCockpit}
             error={cockpitError}
             actionError={actionError}
@@ -433,6 +629,17 @@ export function App({
         {activeScreen === 'register' && (
           <ChangeRegistrationForm
             service={service}
+            dataMode={dataMode}
+            onChangeDataMode={(next) => setDataMode(next)}
+            projects={projects}
+            hostProjectKey={hostProjectKey}
+            loadingProjects={loadingProjects}
+            projectsError={projectsError}
+            onReloadProjects={() => void loadProjects()}
+            scanResult={scanResult}
+            scanningProject={scanningProject}
+            scanError={scanError}
+            onScanProject={handleScanProject}
             onRegistered={handleRegistered}
             onAnalyzed={handleAnalyzed}
             onOpenImpact={handleOpenImpact}
@@ -442,7 +649,6 @@ export function App({
 
         {activeScreen === 'impact' && (
           <ImpactExplorer
-            key={activeChange?.id ?? 'none'}
             service={service}
             change={activeChange}
             initialAssessment={activeCachedAssessment}
@@ -454,7 +660,6 @@ export function App({
 
         {activeScreen === 'evidence' && (
           <EvidenceMatrix
-            key={`${activeChange?.id ?? 'none'}:${evidenceSearchPreset}`}
             service={service}
             change={activeChange}
             initialAssessment={activeCachedAssessment}
@@ -468,7 +673,6 @@ export function App({
 
         {activeScreen === 'decision' && (
           <DecisionRoom
-            key={activeChange?.id ?? 'none'}
             service={service}
             change={activeChange}
             assessment={activeCachedAssessment}
@@ -477,6 +681,38 @@ export function App({
             onBackToImpact={handleBackToImpact}
           />
         )}
+
+        <details className="ps-diagnostics">
+          <summary>Diagnostics</summary>
+          <div style={{ marginTop: '8px', display: 'grid', gap: '4px' }}>
+            <div>
+              Service adapter: <span className="ps-mono">{serviceMode.toUpperCase()}</span> · Active mode:{' '}
+              <span className="ps-mono">{dataMode}</span>
+            </div>
+            {health ? (
+              <div>
+                Seeded demo catalog:{' '}
+                <span className="ps-mono">
+                  {health.activeDatasetId ?? 'demo'} v{health.activeDatasetVersion ?? '1.0.0'}
+                </span>{' '}
+                — {health.datasetNodeCount} nodes ({health.datasetValidationStatus ?? 'READY'}) · Rovo bridge:{' '}
+                <span className="ps-mono">{health.rovoAvailabilityMode}</span>
+              </div>
+            ) : healthError ? (
+              <div role="status">
+                Health error: <span className="ps-mono">{healthError.code}</span>
+              </div>
+            ) : (
+              <div>Checking backend diagnostics…</div>
+            )}
+            {scanResult && (
+              <div>
+                Last live scan: <span className="ps-mono">{scanResult.project.key}</span> ({scanResult.issueCount} issues,{' '}
+                {scanResult.cacheHit ? 'cache hit' : 'fresh API read'} at {scanResult.scannedAt})
+              </div>
+            )}
+          </div>
+        </details>
       </main>
     </div>
   );
