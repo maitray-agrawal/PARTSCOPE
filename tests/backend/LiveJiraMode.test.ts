@@ -2,10 +2,11 @@ import { route } from '@forge/api';
 import { describe, expect, it } from 'vitest';
 import { PartscopeError } from '../../src/backend/errors';
 import { InMemoryStorageAdapter } from '../../src/backend/repositories/InMemoryStorageAdapter';
+import { createPartscopeContainer, createPartscopeHandlers } from '../../src/backend/resolvers/partscopeResolver';
 import {
-  createPartscopeContainer,
-  createPartscopeHandlers,
-} from '../../src/backend/resolvers/partscopeResolver';
+  FORGE_KVS_RAW_LIMIT_BYTES,
+  SAFE_ASSESSMENT_KVS_MAX_BYTES,
+} from '../../src/backend/services/AssessmentService';
 import {
   JiraIntegrationService,
   type JiraClient,
@@ -691,6 +692,60 @@ describe('LiveProjectService & Resolver — Graph Traversal, Edge Cases, KVS Iso
     expect(direct?.classification).toBe('CONFIRMED');
     const shared = traversal.findings.find((f) => f.node.code === 'BULK-350');
     expect(shared?.classification).toBe('POTENTIAL');
+
+    // F-04: End-to-end 500-issue persistence through resolver must stay safely under Forge KVS 240 KiB limit
+    // while preserving a clear compaction warning and accurate aggregate summaryCounts.
+    const verboseBulkIssues = bulkIssues.map((issue, idx) => ({
+      ...issue,
+      summary: `Bulk assembly item ${idx + 1} referencing PN-900 with detailed supplier BOM qualification specification`,
+      descriptionText: `${'Engineering traceability details for component verification. '.repeat(8)}Item #${idx + 1}.`,
+    }));
+    const verboseJira: JiraClient = {
+      ...jira,
+      fetchProjectIssuesPaginated: async () => ({
+        issues: verboseBulkIssues,
+        truncated: true,
+        warnings: ['Project scan reached the configured 500-issue cap.'],
+        pagesFetched: 5,
+      }),
+    };
+    const bulkStorage = new InMemoryStorageAdapter();
+    const bulkHandlers = createPartscopeHandlers(
+      createPartscopeContainer(bulkStorage, verboseJira)
+    );
+    const bulkReg = await bulkHandlers[RESOLVER_OPERATIONS.REGISTER_LIVE_CHANGE]({
+      payload: {
+        projectKey: 'BULK',
+        changeReference: 'ECN-BULK-500',
+        supplier: 'Bulk Supplier',
+        oldComponentId: 'BULK-1',
+        proposedComponentId: 'PN-900B',
+        summary: '500-issue scale KVS budget check',
+      },
+      context: { accountId: 'eng-bulk-1' },
+    });
+    expect(bulkReg.ok).toBe(true);
+    const bulkAnalyze = await bulkHandlers[RESOLVER_OPERATIONS.ANALYZE_CHANGE]({
+      payload: { changeId: bulkReg.data!.change.id },
+      context: { accountId: 'eng-bulk-1' },
+    });
+    expect(bulkAnalyze.ok).toBe(true);
+
+    const savedAssessment = await bulkStorage.get(
+      `assessment:${bulkReg.data!.change.id}`
+    );
+    expect(savedAssessment).toBeDefined();
+    const serializedBytes = Buffer.byteLength(JSON.stringify(savedAssessment), 'utf8');
+    expect(serializedBytes).toBeLessThanOrEqual(SAFE_ASSESSMENT_KVS_MAX_BYTES);
+    expect(serializedBytes).toBeLessThan(FORGE_KVS_RAW_LIMIT_BYTES);
+    expect(bulkAnalyze.data?.assessment.summaryCounts.totalFindings).toBe(499);
+    expect(
+      bulkAnalyze.data?.assessment.warnings.some((w) =>
+        w.includes('Persisted assessment compacted')
+      )
+    ).toBe(true);
+    expect(bulkAnalyze.data?.assessment.findings.length).toBeGreaterThan(0);
+    expect(bulkAnalyze.data?.assessment.findings.length).toBeLessThan(499);
   });
 
   it('F-03: scopes live cache per caller hash, bypasses cache when accountId is absent, and re-verifies caller Jira project access across persisted LIVE reads', async () => {

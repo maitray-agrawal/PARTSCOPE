@@ -306,7 +306,12 @@ export class RovoIntegrationService {
       const rankDiff = EVIDENCE_SEVERITY_RANK[b.status] - EVIDENCE_SEVERITY_RANK[a.status];
       return rankDiff !== 0 ? rankDiff : a.id.localeCompare(b.id);
     });
-    const totalAvailableCount = sortedEvidence.length;
+    const totalSummaryEvidence = Object.values(
+      resolvedAssessment.summaryCounts.byEvidenceStatus
+    ).reduce((sum, n) => sum + n, 0);
+    const totalAvailableCount = evidenceId
+      ? sortedEvidence.length
+      : Math.max(sortedEvidence.length, totalSummaryEvidence);
     const modeLabel = formatModeLabel(mode, resolvedAssessment.projectKey);
 
     const buildBoundedEvidence = (limit: number): RovoEvidenceActionResponse => {
@@ -408,7 +413,17 @@ export class RovoIntegrationService {
         ...(assessment.projectKey ? { projectKey: assessment.projectKey } : {}),
       });
 
-    const totalAvailableCount = rankedFindings.length;
+    const totalAvailableCount = Math.max(
+      rankedFindings.length,
+      assessment.summaryCounts.totalFindings
+    );
+    const totalEvidenceAvailable = Math.max(
+      orderedEvidence.length,
+      Object.values(assessment.summaryCounts.byEvidenceStatus).reduce(
+        (sum, n) => sum + n,
+        0
+      )
+    );
     const modeLabel = formatModeLabel(mode, assessment.projectKey);
     const summary = [
       `${modeLabel} Change ${assessment.changeId}: ${assessment.summaryCounts.totalFindings} affected downstream record(s)`,
@@ -460,9 +475,9 @@ export class RovoIntegrationService {
 
       const truncated =
         limitedFindings.length < totalAvailableCount ||
-        evidenceSources.length < orderedEvidence.length;
+        evidenceSources.length < totalEvidenceAvailable;
       const truncationNotice = truncated
-        ? `Bounded to top ${limitedFindings.length} of ${totalAvailableCount} findings and ${evidenceSources.length} of ${orderedEvidence.length} evidence records ranked by risk priority (CONFLICTING/MISSING/OUTDATED & UNKNOWN/POTENTIAL first) to stay cleanly inside Forge's 5 MB Rovo limit.`
+        ? `Bounded to top ${limitedFindings.length} of ${totalAvailableCount} findings and ${evidenceSources.length} of ${totalEvidenceAvailable} evidence records ranked by risk priority (CONFLICTING/MISSING/OUTDATED & UNKNOWN/POTENTIAL first) to stay cleanly inside Forge's 5 MB Rovo limit.`
         : undefined;
 
       return {

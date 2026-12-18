@@ -4,6 +4,7 @@ import {
   ImpactEngine,
   ImpactTraversalLimitError,
 } from '../../engine/index';
+import { rankFindingsByReviewPriority } from '../../shared/impactSummary';
 import {
   EVIDENCE_STATUSES,
   IMPACT_NODE_TYPES,
@@ -25,6 +26,143 @@ import { AssessmentRepository } from '../repositories/AssessmentRepository';
 import { ChangeService } from './ChangeService';
 import { ComponentService } from './ComponentService';
 import { LiveProjectService } from './LiveProjectService';
+
+export const FORGE_KVS_RAW_LIMIT_BYTES = 240 * 1024;
+export const SAFE_ASSESSMENT_KVS_MAX_BYTES = 180 * 1024;
+
+function truncateStr(value: string | undefined, maxLen: number): string {
+  if (typeof value !== 'string') return '';
+  if (value.length <= maxLen) return value;
+  return `${value.slice(0, Math.max(0, maxLen - 3))}...`;
+}
+
+function compactFindingForKvs(finding: ImpactFinding): ImpactFinding {
+  const { metadata } = finding.node;
+  const compactMeta: Record<string, string | number | boolean> = {};
+  if (metadata && typeof metadata === 'object') {
+    if (typeof metadata.jiraKey === 'string') compactMeta.jiraKey = metadata.jiraKey;
+    if (typeof metadata.url === 'string') compactMeta.url = metadata.url;
+    if (typeof metadata.status === 'string') compactMeta.status = metadata.status;
+  }
+
+  return {
+    ...finding,
+    node: {
+      id: finding.node.id,
+      code: finding.node.code,
+      name: truncateStr(finding.node.name, 140),
+      type: finding.node.type,
+      ...(finding.node.revision ? { revision: finding.node.revision } : {}),
+      ...(finding.node.ownerTeam ? { ownerTeam: finding.node.ownerTeam } : {}),
+      ...(Object.keys(compactMeta).length > 0 ? { metadata: compactMeta } : {}),
+    },
+    relationshipPath: finding.relationshipPath.slice(0, 6),
+    edgeIds: finding.edgeIds.slice(0, 5),
+    edgeClassifications: finding.edgeClassifications.slice(0, 5),
+    rationale: truncateStr(finding.rationale, 180),
+  };
+}
+
+function compactEvidenceForKvs(ev: Evidence): Evidence {
+  return {
+    ...ev,
+    title: truncateStr(ev.title, 120),
+    summary: truncateStr(ev.summary, 180),
+  };
+}
+
+/**
+ * Ensures serialized Assessments stay safely below Forge KVS's official 240 KiB
+ * per-value limit while preserving aggregate counts, risk-ranked priority items,
+ * Jira issue keys, and an explicit compaction warning.
+ */
+export function compactAssessmentForKvs(assessment: Assessment): Assessment {
+  const initialBytes = Buffer.byteLength(JSON.stringify(assessment), 'utf8');
+  if (initialBytes <= SAFE_ASSESSMENT_KVS_MAX_BYTES) {
+    return assessment;
+  }
+
+  const totalFindingsCount = assessment.findings.length;
+  const rankedFindings = rankFindingsByReviewPriority(assessment.findings).map((r) =>
+    compactFindingForKvs(r.finding)
+  );
+  const compactEvidenceMap = new Map(
+    assessment.evidence.map((ev) => [ev.id, compactEvidenceForKvs(ev)])
+  );
+
+  const buildCandidate = (
+    keptFindings: ImpactFinding[],
+    keptEvidence: Evidence[],
+    warningText: string
+  ): Assessment => ({
+    ...assessment,
+    findings: keptFindings,
+    evidence: keptEvidence,
+    warnings: [
+      ...assessment.warnings.filter(
+        (w) => !w.startsWith('Persisted assessment compacted')
+      ),
+      warningText,
+    ],
+  });
+
+  const stepLimits = [
+    rankedFindings.length,
+    Math.min(rankedFindings.length, 250),
+    Math.min(rankedFindings.length, 150),
+    Math.min(rankedFindings.length, 100),
+    Math.min(rankedFindings.length, 60),
+    Math.min(rankedFindings.length, 35),
+    Math.min(rankedFindings.length, 15),
+  ];
+
+  for (const limit of stepLimits) {
+    const keptFindings = rankedFindings.slice(0, limit);
+    const neededEvIds = new Set(keptFindings.flatMap((f) => f.evidenceIds));
+    const keptEvidence: Evidence[] = [];
+    for (const ev of compactEvidenceMap.values()) {
+      if (neededEvIds.has(ev.id) || (ev.status !== 'CURRENT' && keptEvidence.length < 80)) {
+        keptEvidence.push(ev);
+      }
+    }
+
+    const preliminary = buildCandidate(
+      keptFindings,
+      keptEvidence,
+      `Persisted assessment compacted to fit Forge KVS 240 KiB limit.`
+    );
+    const bytes = Buffer.byteLength(JSON.stringify(preliminary), 'utf8');
+    if (bytes <= SAFE_ASSESSMENT_KVS_MAX_BYTES) {
+      return buildCandidate(
+        keptFindings,
+        keptEvidence,
+        `Persisted assessment compacted (${Math.round(
+          initialBytes / 1024
+        )} KB -> ${Math.round(
+          bytes / 1024
+        )} KB) to fit Forge KVS 240 KiB per-value limit (${keptFindings.length} of ${totalFindingsCount} priority findings stored; full counts preserved).`
+      );
+    }
+  }
+
+  // Final deterministic hard ceiling guarantee
+  const minimalFindings = rankedFindings.slice(0, 10).map((f) => ({
+    ...f,
+    relationshipPath: f.relationshipPath.slice(0, 3),
+    edgeIds: f.edgeIds.slice(0, 2),
+    edgeClassifications: f.edgeClassifications.slice(0, 2),
+  }));
+  const minimalEv = [...compactEvidenceMap.values()]
+    .filter((e) => e.status !== 'CURRENT')
+    .slice(0, 15);
+  return buildCandidate(
+    minimalFindings,
+    minimalEv,
+    `Persisted assessment compacted (${Math.round(
+      initialBytes / 1024
+    )} KB) to fit Forge KVS 240 KiB per-value limit (${minimalFindings.length} of ${totalFindingsCount} priority findings stored; full counts preserved).`
+  );
+}
 
 function computeSummaryCounts(
   findings: readonly ImpactFinding[],
@@ -170,13 +308,14 @@ export class AssessmentService {
       warnings: combinedWarnings,
     };
 
-    await this.assessmentRepo.save(assessment);
+    const persistedAssessment = compactAssessmentForKvs(assessment);
+    await this.assessmentRepo.save(persistedAssessment);
     const updatedChange = await this.changeService.updateStatus(
       change.id,
       existing?.createdJiraIssueKeys.length ? 'REMEDIATION_CREATED' : 'ANALYZED'
     );
 
-    return { change: updatedChange, assessment };
+    return { change: updatedChange, assessment: persistedAssessment };
   }
 
   public async findAssessmentOptional(
@@ -238,6 +377,6 @@ export class AssessmentService {
   }
 
   public async saveAssessment(assessment: Assessment): Promise<void> {
-    await this.assessmentRepo.save(assessment);
+    await this.assessmentRepo.save(compactAssessmentForKvs(assessment));
   }
 }
