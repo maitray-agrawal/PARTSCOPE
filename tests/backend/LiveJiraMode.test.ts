@@ -1,5 +1,6 @@
 import { route } from '@forge/api';
 import { describe, expect, it } from 'vitest';
+import { PartscopeError } from '../../src/backend/errors';
 import { InMemoryStorageAdapter } from '../../src/backend/repositories/InMemoryStorageAdapter';
 import {
   createPartscopeContainer,
@@ -470,9 +471,10 @@ describe('LiveProjectService & Resolver — Graph Traversal, Edge Cases, KVS Iso
     expect(listRes.data?.hostProjectKey).toBe('AUTO');
     expect(listRes.data?.projects.map((p) => p.key)).toEqual(['AUTO', 'EMPTY']);
 
-    // Step 2: Scan AUTO and verify cache hit vs forceRefresh & cross-project isolation
+    // Step 2: Scan AUTO and verify caller-scoped cache hit vs forceRefresh & cross-project isolation
     const scan1 = await handlers[RESOLVER_OPERATIONS.SCAN_LIVE_PROJECT]({
       payload: { projectKey: 'AUTO' },
+      context: { accountId: 'eng-live-1' },
     });
     expect(scan1.ok).toBe(true);
     expect(scan1.data?.cacheHit).toBe(false);
@@ -481,6 +483,7 @@ describe('LiveProjectService & Resolver — Graph Traversal, Edge Cases, KVS Iso
 
     const scan2 = await handlers[RESOLVER_OPERATIONS.SCAN_LIVE_PROJECT]({
       payload: { projectKey: 'AUTO' },
+      context: { accountId: 'eng-live-1' },
     });
     expect(scan2.ok).toBe(true);
     expect(scan2.data?.cacheHit).toBe(true);
@@ -688,5 +691,218 @@ describe('LiveProjectService & Resolver — Graph Traversal, Edge Cases, KVS Iso
     expect(direct?.classification).toBe('CONFIRMED');
     const shared = traversal.findings.find((f) => f.node.code === 'BULK-350');
     expect(shared?.classification).toBe('POTENTIAL');
+  });
+
+  it('F-03: scopes live cache per caller hash, bypasses cache when accountId is absent, and re-verifies caller Jira project access across persisted LIVE reads', async () => {
+    const storage = new InMemoryStorageAdapter();
+    let currentCaller: 'alice' | 'bob' = 'alice';
+    let scanCalls = 0;
+
+    const aliceIssues = [
+      {
+        id: '7001',
+        key: 'SEC-1',
+        summary: 'Confidential brake actuator BRK-701',
+        descriptionText: 'Sensitive supplier specification for SEC-1.',
+        issueType: 'Story',
+        status: 'In Progress',
+        statusCategory: 'indeterminate',
+        priority: 'High',
+        components: ['Braking'],
+        labels: ['confidential'],
+        fixVersions: [],
+        updated: '2026-12-10T00:00:00.000Z',
+        url: 'https://example.atlassian.net/browse/SEC-1',
+        links: [
+          {
+            id: 'lnk-sec-1',
+            typeName: 'Blocks',
+            direction: 'outward' as const,
+            linkLabel: 'blocks',
+            targetKey: 'SEC-2',
+            targetUrl: 'https://example.atlassian.net/browse/SEC-2',
+          },
+        ],
+      },
+      {
+        id: '7002',
+        key: 'SEC-2',
+        summary: 'Validation procedure SEC-2',
+        descriptionText: '',
+        issueType: 'Validation Task',
+        status: 'Open',
+        statusCategory: 'new',
+        priority: 'Medium',
+        components: ['Braking'],
+        labels: [],
+        fixVersions: [],
+        updated: '2026-12-09T00:00:00.000Z',
+        url: 'https://example.atlassian.net/browse/SEC-2',
+        links: [],
+      },
+    ];
+
+    const jira: JiraClient = {
+      createIssue: async () => ({ id: '1', key: 'SEC-99', url: null }),
+      findIssuesByLabel: async () => [],
+      verifyProject: async (projectKey) => {
+        if (projectKey === 'SEC' && currentCaller === 'bob') {
+          throw new PartscopeError('PERMISSION_DENIED', 'Forbidden for Bob');
+        }
+        return { id: '70', key: projectKey, name: 'Restricted Project' };
+      },
+      fetchProjectIssuesPaginated: async () => {
+        scanCalls += 1;
+        return {
+          issues: aliceIssues,
+          truncated: false,
+          warnings: [],
+          pagesFetched: 1,
+        };
+      },
+    };
+
+    const container = createPartscopeContainer(storage, jira);
+    const handlers = createPartscopeHandlers(container);
+
+    // 1) Missing accountId must bypass cache completely (never read or write shared cache).
+    const anon1 = await handlers[RESOLVER_OPERATIONS.SCAN_LIVE_PROJECT]({
+      payload: { projectKey: 'SEC' },
+    });
+    const anon2 = await handlers[RESOLVER_OPERATIONS.SCAN_LIVE_PROJECT]({
+      payload: { projectKey: 'SEC' },
+    });
+    expect(anon1.ok && anon1.data?.cacheHit).toBe(false);
+    expect(anon2.ok && anon2.data?.cacheHit).toBe(false);
+    expect(scanCalls).toBe(2);
+    expect(await storage.queryPrefix('live-project:')).toHaveLength(0);
+
+    // 2) Caller with accountId gets a non-PII hashed cache key isolated to that caller.
+    const aliceScan1 = await handlers[RESOLVER_OPERATIONS.SCAN_LIVE_PROJECT]({
+      payload: { projectKey: 'SEC' },
+      context: { accountId: 'acct-alice-pii-secret' },
+    });
+    const aliceScan2 = await handlers[RESOLVER_OPERATIONS.SCAN_LIVE_PROJECT]({
+      payload: { projectKey: 'SEC' },
+      context: { accountId: 'acct-alice-pii-secret' },
+    });
+    expect(aliceScan1.ok && aliceScan1.data?.cacheHit).toBe(false);
+    expect(aliceScan2.ok && aliceScan2.data?.cacheHit).toBe(true);
+    expect(scanCalls).toBe(3);
+
+    const cacheEntries = await storage.queryPrefix('live-project:');
+    expect(cacheEntries).toHaveLength(1);
+    expect(cacheEntries[0].key).toMatch(/^live-project:SEC:[0-9a-f]{16}$/);
+    expect(cacheEntries[0].key).not.toContain('acct-alice-pii-secret');
+    expect(JSON.stringify(cacheEntries[0].value)).not.toContain('acct-alice-pii-secret');
+
+    // A second authorized caller must NOT reuse Alice's cache entry.
+    const carolScan = await handlers[RESOLVER_OPERATIONS.SCAN_LIVE_PROJECT]({
+      payload: { projectKey: 'SEC' },
+      context: { accountId: 'acct-carol-authorized' },
+    });
+    expect(carolScan.ok && carolScan.data?.cacheHit).toBe(false);
+    expect(scanCalls).toBe(4);
+    expect(await storage.queryPrefix('live-project:')).toHaveLength(2);
+
+    // 3) Alice registers & analyzes a SEC change + registers a DEMO change for list comparison.
+    const demoReg = await handlers[RESOLVER_OPERATIONS.REGISTER_CHANGE]({
+      payload: {
+        changeReference: 'SCN-DEMO-PUBLIC',
+        supplier: 'Demo Supplier',
+        oldComponentId: 'P-999',
+        proposedComponentId: 'P-999B',
+        summary: 'Public demo change',
+        mode: 'DEMO',
+      },
+      context: { accountId: 'acct-alice-pii-secret' },
+    });
+    expect(demoReg.ok).toBe(true);
+
+    const liveReg = await handlers[RESOLVER_OPERATIONS.REGISTER_LIVE_CHANGE]({
+      payload: {
+        projectKey: 'SEC',
+        changeReference: 'ECN-SEC-1',
+        supplier: 'Restricted Supplier',
+        oldComponentId: 'SEC-1',
+        proposedComponentId: 'BRK-701B',
+        summary: 'Confidential actuator update',
+      },
+      context: { accountId: 'acct-alice-pii-secret' },
+    });
+    expect(liveReg.ok).toBe(true);
+    const secChangeId = liveReg.data!.change.id;
+
+    const aliceAnalyze = await handlers[RESOLVER_OPERATIONS.ANALYZE_CHANGE]({
+      payload: { changeId: secChangeId },
+      context: { accountId: 'acct-alice-pii-secret' },
+    });
+    expect(aliceAnalyze.ok).toBe(true);
+
+    // 4) Switch caller to Bob, who lacks access to SEC in Jira.
+    currentCaller = 'bob';
+
+    const bobGetChange = await handlers[RESOLVER_OPERATIONS.GET_CHANGE]({
+      payload: { changeId: secChangeId },
+      context: { accountId: 'acct-bob-unauthorized' },
+    });
+    expect(bobGetChange.ok).toBe(false);
+    expect(bobGetChange.error?.code).toBe('PERMISSION_DENIED');
+
+    const bobGetAsm = await handlers[RESOLVER_OPERATIONS.GET_ASSESSMENT]({
+      payload: { changeId: secChangeId },
+      context: { accountId: 'acct-bob-unauthorized' },
+    });
+    expect(bobGetAsm.ok).toBe(false);
+    expect(bobGetAsm.error?.code).toBe('PERMISSION_DENIED');
+
+    const bobGetEv = await handlers[RESOLVER_OPERATIONS.GET_EVIDENCE]({
+      payload: { changeId: secChangeId },
+      context: { accountId: 'acct-bob-unauthorized' },
+    });
+    expect(bobGetEv.ok).toBe(false);
+    expect(bobGetEv.error?.code).toBe('PERMISSION_DENIED');
+
+    const bobRovo = await handlers[RESOLVER_OPERATIONS.INVESTIGATE_WITH_ROVO]({
+      payload: { changeId: secChangeId },
+      context: { accountId: 'acct-bob-unauthorized' },
+    });
+    expect(bobRovo.ok).toBe(false);
+    expect(bobRovo.error?.code).toBe('PERMISSION_DENIED');
+
+    const bobPropose = await handlers[RESOLVER_OPERATIONS.PROPOSE_REMEDIATION]({
+      payload: { changeId: secChangeId, targetProjectKey: 'KAN' },
+      context: { accountId: 'acct-bob-unauthorized' },
+    });
+    expect(bobPropose.ok).toBe(false);
+    expect(bobPropose.error?.code).toBe('PERMISSION_DENIED');
+
+    // LIST_CHANGES omits restricted SEC LIVE change while preserving accessible DEMO change.
+    const bobList = await handlers[RESOLVER_OPERATIONS.LIST_CHANGES]({
+      payload: {},
+      context: { accountId: 'acct-bob-unauthorized' },
+    });
+    expect(bobList.ok).toBe(true);
+    expect(bobList.data?.changes.some((c) => c.id === secChangeId)).toBe(false);
+    expect(bobList.data?.changes.some((c) => c.id === demoReg.data!.change.id)).toBe(true);
+
+    // Even if Alice later loses Jira access mid-TTL, cached SEC scan is rejected immediately.
+    const aliceRevoked = await (async () => {
+      // Simulate Alice losing access in Jira while her cache key is still warm in KVS.
+      const prevVerify = jira.verifyProject;
+      jira.verifyProject = async () => {
+        throw new PartscopeError('PERMISSION_DENIED', 'Access revoked');
+      };
+      try {
+        return await handlers[RESOLVER_OPERATIONS.SCAN_LIVE_PROJECT]({
+          payload: { projectKey: 'SEC' },
+          context: { accountId: 'acct-alice-pii-secret' },
+        });
+      } finally {
+        jira.verifyProject = prevVerify;
+      }
+    })();
+    expect(aliceRevoked.ok).toBe(false);
+    expect(aliceRevoked.error?.code).toBe('PERMISSION_DENIED');
   });
 });

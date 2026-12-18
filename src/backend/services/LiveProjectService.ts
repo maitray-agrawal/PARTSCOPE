@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import {
   DEFAULT_LIVE_MAX_DEPTH,
   DEFAULT_LIVE_MAX_ISSUES,
@@ -100,8 +101,14 @@ function normalizePartNumberPattern(raw: unknown): string {
   return effective;
 }
 
-function getCacheKey(projectKey: string): string {
-  return `${LIVE_PROJECT_CACHE_PREFIX}${projectKey}`;
+function hashCallerAccountId(callerAccountId?: string): string | null {
+  const trimmed = typeof callerAccountId === 'string' ? callerAccountId.trim() : '';
+  if (!trimmed) return null;
+  return createHash('sha256').update(trimmed).digest('hex').slice(0, 16);
+}
+
+function getCacheKey(projectKey: string, callerHash: string): string {
+  return `${LIVE_PROJECT_CACHE_PREFIX}${projectKey}:${callerHash}`;
 }
 
 /**
@@ -135,20 +142,34 @@ export class LiveProjectService {
     };
   }
 
+  public async verifyProjectAccess(projectKey: string): Promise<void> {
+    const normalized = normalizeProjectKey(projectKey);
+    if (this.jiraClient.verifyProject) {
+      await this.jiraClient.verifyProject(normalized);
+    }
+  }
+
   public async scanProject(
-    request: ScanLiveProjectRequest
+    request: ScanLiveProjectRequest,
+    callerAccountId?: string
   ): Promise<LiveProjectScanResult> {
     const projectKey = normalizeProjectKey(request?.projectKey);
     const maxIssues = normalizeMaxIssues(request?.maxIssues);
     const partNumberPattern = normalizePartNumberPattern(request?.partNumberPattern);
     const forceRefresh = Boolean(request?.forceRefresh);
-    const cacheKey = getCacheKey(projectKey);
+    const callerHash = hashCallerAccountId(callerAccountId);
+    const cacheKey = callerHash ? getCacheKey(projectKey, callerHash) : null;
 
-    if (!forceRefresh) {
+    // Re-verify caller project access on every scan (including cache hits and bypassed cache).
+    const project = this.jiraClient.verifyProject
+      ? await this.jiraClient.verifyProject(projectKey)
+      : { id: projectKey, key: projectKey, name: projectKey };
+
+    if (!forceRefresh && cacheKey) {
       const cached = await this.storage.get<StoredLiveProjectCache>(cacheKey);
       if (
         cached &&
-        cached.project?.key === projectKey &&
+        cached.project?.key === project.key &&
         cached.maxIssues === maxIssues &&
         cached.partNumberPattern === partNumberPattern &&
         Number.isFinite(cached.scannedAtMs) &&
@@ -156,7 +177,7 @@ export class LiveProjectService {
       ) {
         return {
           response: {
-            project: cached.project,
+            project,
             scannedAt: cached.scannedAt,
             cacheHit: true,
             issueCount: cached.issueCount,
@@ -171,10 +192,6 @@ export class LiveProjectService {
         };
       }
     }
-
-    const project = this.jiraClient.verifyProject
-      ? await this.jiraClient.verifyProject(projectKey)
-      : { id: projectKey, key: projectKey, name: projectKey };
 
     if (!this.jiraClient.fetchProjectIssuesPaginated) {
       throw new PartscopeError(
@@ -232,22 +249,24 @@ export class LiveProjectService {
       bundle,
     };
 
-    try {
-      const serializedBytes = Buffer.byteLength(JSON.stringify(record), 'utf8');
-      if (serializedBytes <= SAFE_KVS_VALUE_MAX_BYTES) {
-        await this.storage.set(cacheKey, record);
-      } else {
+    if (cacheKey) {
+      try {
+        const serializedBytes = Buffer.byteLength(JSON.stringify(record), 'utf8');
+        if (serializedBytes <= SAFE_KVS_VALUE_MAX_BYTES) {
+          await this.storage.set(cacheKey, record);
+        } else {
+          combinedWarnings.push(
+            `Project cache omitted because serialized graph (${Math.round(
+              serializedBytes / 1024
+            )} KB) exceeds safe KVS per-key ceiling.`
+          );
+        }
+      } catch {
+        // Cache persistence is best-effort; never fail an active live analysis.
         combinedWarnings.push(
-          `Project cache omitted because serialized graph (${Math.round(
-            serializedBytes / 1024
-          )} KB) exceeds safe KVS per-key ceiling.`
+          'Unable to persist project scan cache in KVS; using live scan result directly.'
         );
       }
-    } catch {
-      // Cache persistence is best-effort; never fail an active live analysis.
-      combinedWarnings.push(
-        'Unable to persist project scan cache in KVS; using live scan result directly.'
-      );
     }
 
     return {
@@ -322,16 +341,20 @@ export class LiveProjectService {
     oldComponentId: string;
     partNumberPattern?: string;
     forceRefresh?: boolean;
+    callerAccountId?: string;
   }): Promise<{
     dataset: DependencyDataset;
     rootComponent: ImpactNode;
     warnings: string[];
   }> {
-    const scan = await this.scanProject({
-      projectKey: params.projectKey,
-      partNumberPattern: params.partNumberPattern,
-      forceRefresh: params.forceRefresh,
-    });
+    const scan = await this.scanProject(
+      {
+        projectKey: params.projectKey,
+        partNumberPattern: params.partNumberPattern,
+        forceRefresh: params.forceRefresh,
+      },
+      params.callerAccountId
+    );
 
     const rootComponent = this.resolveRootFromBundle(
       scan.bundle,

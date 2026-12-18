@@ -203,11 +203,14 @@ export class ChangeService {
         ? input.partNumberPattern.trim()
         : undefined;
 
-    const scan = await this.liveProjectService.scanProject({
-      projectKey: validated.projectKey,
-      partNumberPattern,
-      forceRefresh: Boolean(input.forceRefresh),
-    });
+    const scan = await this.liveProjectService.scanProject(
+      {
+        projectKey: validated.projectKey,
+        partNumberPattern,
+        forceRefresh: Boolean(input.forceRefresh),
+      },
+      callerAccountId
+    );
 
     const rootNode = this.liveProjectService.resolveRootFromBundle(
       scan.bundle,

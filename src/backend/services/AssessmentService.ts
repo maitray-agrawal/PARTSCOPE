@@ -74,7 +74,10 @@ export class AssessmentService {
     private readonly liveProjectService?: LiveProjectService
   ) {}
 
-  public async analyzeChange(changeId: string): Promise<{
+  public async analyzeChange(
+    changeId: string,
+    callerAccountId?: string
+  ): Promise<{
     change: Awaited<ReturnType<ChangeService['updateStatus']>>;
     assessment: Assessment;
   }> {
@@ -96,6 +99,7 @@ export class AssessmentService {
         projectKey: change.projectKey,
         oldComponentId: change.oldComponentId,
         partNumberPattern: change.partNumberPattern,
+        callerAccountId,
       });
       dataset = prepared.dataset;
       rootComponent = prepared.rootComponent;

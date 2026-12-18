@@ -129,6 +129,25 @@ function getHostProjectKeyFromReq(req: unknown): string | null {
   return /^[A-Z][A-Z0-9_]{0,19}$/.test(upper) ? upper : null;
 }
 
+async function verifyChangeAccessIfLive(
+  container: PartscopeContainer,
+  changeId: unknown
+): Promise<void> {
+  if (typeof changeId !== 'string' || !changeId.trim()) return;
+  let change;
+  try {
+    change = await container.changeService.getChange(changeId.trim());
+  } catch (err) {
+    if (err instanceof PartscopeError && err.code === 'NOT_FOUND') {
+      return;
+    }
+    throw err;
+  }
+  if (change.mode === 'LIVE' && change.projectKey) {
+    await container.liveProjectService.verifyProjectAccess(change.projectKey);
+  }
+}
+
 export function createPartscopeHandlers(container: PartscopeContainer) {
   return {
     [RESOLVER_OPERATIONS.LIST_PROJECTS]: async (
@@ -149,7 +168,10 @@ export function createPartscopeHandlers(container: PartscopeContainer) {
     ) => {
       try {
         const payload = requirePayloadObject(req) as unknown as ScanLiveProjectRequest;
-        const result = await container.liveProjectService.scanProject(payload);
+        const result = await container.liveProjectService.scanProject(
+          payload,
+          getCallerAccountId(req) || undefined
+        );
         return okResponse(result.response);
       } catch (err) {
         return errorResponse(err);
@@ -225,16 +247,45 @@ export function createPartscopeHandlers(container: PartscopeContainer) {
         const change = await container.changeService.getChange(
           payload.changeId as string
         );
+        if (change.mode === 'LIVE' && change.projectKey) {
+          await container.liveProjectService.verifyProjectAccess(change.projectKey);
+        }
         return okResponse({ change });
       } catch (err) {
         return errorResponse(err);
       }
     },
 
-    [RESOLVER_OPERATIONS.LIST_CHANGES]: async () => {
+    [RESOLVER_OPERATIONS.LIST_CHANGES]: async (
+      _req?: ResolverRequest<Record<string, never>>
+    ) => {
       try {
         const changes = await container.changeService.listChanges();
-        return okResponse({ changes });
+        const accessMemo = new Map<string, boolean>();
+        const accessible: typeof changes = [];
+        for (const change of changes) {
+          if (change.mode === 'LIVE' && change.projectKey) {
+            const key = change.projectKey.trim().toUpperCase();
+            if (!accessMemo.has(key)) {
+              try {
+                await container.liveProjectService.verifyProjectAccess(key);
+                accessMemo.set(key, true);
+              } catch (err) {
+                const errCode = (err as { code?: unknown })?.code;
+                if (errCode === 'PERMISSION_DENIED' || errCode === 'NOT_FOUND') {
+                  accessMemo.set(key, false);
+                } else {
+                  throw err;
+                }
+              }
+            }
+            if (!accessMemo.get(key)) {
+              continue;
+            }
+          }
+          accessible.push(change);
+        }
+        return okResponse({ changes: accessible });
       } catch (err) {
         return errorResponse(err);
       }
@@ -246,7 +297,8 @@ export function createPartscopeHandlers(container: PartscopeContainer) {
       try {
         const payload = requirePayloadObject(req);
         const result = await container.assessmentService.analyzeChange(
-          payload.changeId as string
+          payload.changeId as string,
+          getCallerAccountId(req) || undefined
         );
         return okResponse(result);
       } catch (err) {
@@ -262,6 +314,9 @@ export function createPartscopeHandlers(container: PartscopeContainer) {
         const assessment = await container.assessmentService.getAssessment(
           payload.changeId as string
         );
+        if (assessment.mode === 'LIVE' && assessment.projectKey) {
+          await container.liveProjectService.verifyProjectAccess(assessment.projectKey);
+        }
         return okResponse({ assessment });
       } catch (err) {
         return errorResponse(err);
@@ -273,6 +328,7 @@ export function createPartscopeHandlers(container: PartscopeContainer) {
     ) => {
       try {
         const payload = requirePayloadObject(req);
+        await verifyChangeAccessIfLive(container, payload.changeId);
         const evidence = await container.assessmentService.getEvidence(
           payload.changeId as string,
           payload.evidenceIds as string[] | undefined
@@ -288,6 +344,7 @@ export function createPartscopeHandlers(container: PartscopeContainer) {
     ) => {
       try {
         const payload = requirePayloadObject(req) as unknown as ProposeRemediationRequest;
+        await verifyChangeAccessIfLive(container, payload?.changeId);
         const proposal = await container.remediationService.proposeRemediation(payload);
         return okResponse({ proposal });
       } catch (err) {
@@ -300,6 +357,7 @@ export function createPartscopeHandlers(container: PartscopeContainer) {
     ) => {
       try {
         const payload = requirePayloadObject(req) as unknown as UpdateProposalProjectRequest;
+        await verifyChangeAccessIfLive(container, payload?.changeId);
         const proposal = await container.remediationService.updateProposalProjectKey(
           payload,
           getCallerAccountId(req)
@@ -315,6 +373,7 @@ export function createPartscopeHandlers(container: PartscopeContainer) {
     ) => {
       try {
         const payload = requirePayloadObject(req) as unknown as RecordRemediationDecisionRequest;
+        await verifyChangeAccessIfLive(container, payload?.changeId);
         const proposal = await container.remediationService.recordDecision(
           payload,
           getCallerAccountId(req)
@@ -330,6 +389,7 @@ export function createPartscopeHandlers(container: PartscopeContainer) {
     ) => {
       try {
         const payload = requirePayloadObject(req) as unknown as CreateRemediationRequest;
+        await verifyChangeAccessIfLive(container, payload?.changeId);
         const result = await container.remediationService.createRemediation(
           payload,
           getCallerAccountId(req)
@@ -348,6 +408,11 @@ export function createPartscopeHandlers(container: PartscopeContainer) {
         const investigation = await container.rovoService.getAssessmentContext(
           payload.changeId as string
         );
+        if (investigation.mode === 'LIVE' && investigation.projectKey) {
+          await container.liveProjectService.verifyProjectAccess(
+            investigation.projectKey
+          );
+        }
         return okResponse(investigation);
       } catch (err) {
         return errorResponse(err);
