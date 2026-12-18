@@ -1,4 +1,8 @@
-import { ROVO_GUARDRAILS } from '../shared/constants';
+import { EVIDENCE_SEVERITY_RANK, ROVO_GUARDRAILS } from '../shared/constants';
+import {
+  buildImpactSummaryReport,
+  rankFindingsByReviewPriority,
+} from '../shared/impactSummary';
 import type {
   RovoContextInvestigation,
   RovoDependencyPathView,
@@ -9,6 +13,7 @@ import type {
   RovoRemediationSummary,
 } from '../shared/api';
 import type {
+  AnalysisDataMode,
   Assessment,
   EngineeringChange,
   Evidence,
@@ -19,6 +24,19 @@ import { PartscopeError } from '../backend/errors';
 import { AssessmentService } from '../backend/services/AssessmentService';
 import { ChangeService } from '../backend/services/ChangeService';
 import { RemediationService } from '../backend/services/RemediationService';
+
+/**
+ * Forge documents a 5 MB Rovo action response limit. Bound well below 5 MB (~250 KB)
+ * and cap arrays deterministically by risk priority so responses stay concise and never fail.
+ */
+export const ROVO_MAX_BOUND_ITEMS = 40;
+export const ROVO_SAFE_RESPONSE_BYTES = 250 * 1024;
+
+function formatModeLabel(mode: AnalysisDataMode, projectKey?: string): string {
+  return mode === 'LIVE'
+    ? `[LIVE Jira project ${projectKey ?? 'UNKNOWN'}]`
+    : '[DEMO seeded dataset]';
+}
 
 function toRovoEvidenceRecord(ev: Evidence): RovoEvidenceRecord {
   return {
@@ -37,13 +55,32 @@ function toRovoEvidenceRecord(ev: Evidence): RovoEvidenceRecord {
   };
 }
 
+function resolveFindingCitationUrl(
+  finding: ImpactFinding,
+  evidenceMap: ReadonlyMap<string, Evidence>
+): string | undefined {
+  const metaUrl = finding.node.metadata?.url;
+  if (typeof metaUrl === 'string' && metaUrl.trim()) {
+    return metaUrl.trim();
+  }
+  for (const evId of finding.evidenceIds) {
+    const ev = evidenceMap.get(evId);
+    if (ev?.url && ev.url.trim()) {
+      return ev.url.trim();
+    }
+  }
+  return undefined;
+}
+
 function toRovoFindingView(
   finding: ImpactFinding,
   evidenceMap: ReadonlyMap<string, Evidence>
 ): RovoFindingView {
+  const citationUrl = resolveFindingCitationUrl(finding, evidenceMap);
   const evidenceReferences = finding.evidenceIds.map((evId) => {
     const ev = evidenceMap.get(evId);
-    return ev ? `${ev.id}:${ev.sourceReference} (${ev.status})` : `${evId}:MISSING`;
+    if (!ev) return `${evId} · MISSING [MISSING]`;
+    return `${ev.id} · ${ev.sourceReference} [${ev.status}]${ev.url ? ` (${ev.url})` : ''}`;
   });
 
   return {
@@ -60,6 +97,7 @@ function toRovoFindingView(
     evidenceIds: finding.evidenceIds,
     evidenceReferences,
     evidenceStatus: finding.evidenceStatusSummary,
+    ...(citationUrl ? { url: citationUrl } : {}),
   };
 }
 
@@ -251,6 +289,7 @@ export class RovoIntegrationService {
     evidenceId?: string
   ): Promise<RovoEvidenceActionResponse> {
     const resolvedAssessment = await this.resolveAnalyzedAssessment(changeId);
+    const mode: AnalysisDataMode = resolvedAssessment.mode ?? 'DEMO';
     const result = await this.assessmentService.getEvidence(
       resolvedAssessment.changeId,
       evidenceId ? [evidenceId] : undefined
@@ -263,27 +302,79 @@ export class RovoIntegrationService {
       );
     }
 
-    return {
-      changeId: result.changeId,
-      requestedEvidenceId: evidenceId ?? null,
-      evidenceFound: result.evidence.length > 0,
-      evidence: result.evidence,
-      gapSummary: result.gapSummary,
-      warnings,
-      guardrails: [...ROVO_GUARDRAILS],
+    const sortedEvidence = [...result.evidence].sort((a, b) => {
+      const rankDiff = EVIDENCE_SEVERITY_RANK[b.status] - EVIDENCE_SEVERITY_RANK[a.status];
+      return rankDiff !== 0 ? rankDiff : a.id.localeCompare(b.id);
+    });
+    const totalAvailableCount = sortedEvidence.length;
+    const modeLabel = formatModeLabel(mode, resolvedAssessment.projectKey);
+
+    const buildBoundedEvidence = (limit: number): RovoEvidenceActionResponse => {
+      const bounded = sortedEvidence.slice(0, limit);
+      const isTruncated = bounded.length < totalAvailableCount;
+      const truncationNotice = isTruncated
+        ? `Showing top ${bounded.length} of ${totalAvailableCount} evidence records ordered by gap severity (CONFLICTING > MISSING > OUTDATED > CURRENT) to remain safely within Forge payload limits.`
+        : undefined;
+      const summary = `${modeLabel} Change ${result.changeId}: ${result.evidence.length} matching evidence record(s) (${result.gapSummary.conflicting} CONFLICTING, ${result.gapSummary.missing} MISSING, ${result.gapSummary.outdated} OUTDATED, ${result.gapSummary.current} CURRENT).`;
+
+      return {
+        changeId: result.changeId,
+        mode,
+        ...(resolvedAssessment.projectKey
+          ? { projectKey: resolvedAssessment.projectKey }
+          : {}),
+        summary,
+        requestedEvidenceId: evidenceId ?? null,
+        evidenceFound: result.evidence.length > 0,
+        evidence: bounded,
+        gapSummary: result.gapSummary,
+        truncated: isTruncated,
+        totalAvailableCount,
+        ...(truncationNotice ? { truncationNotice } : {}),
+        warnings,
+        guardrails: [...ROVO_GUARDRAILS],
+      };
     };
+
+    for (const limit of [ROVO_MAX_BOUND_ITEMS, 25, 15, 8, 3]) {
+      const candidate = buildBoundedEvidence(limit);
+      if (Buffer.byteLength(JSON.stringify(candidate), 'utf8') <= ROVO_SAFE_RESPONSE_BYTES) {
+        return candidate;
+      }
+    }
+    return buildBoundedEvidence(3);
   }
 
   public async getRemediationContext(
     changeId: string
   ): Promise<RovoRemediationActionResponse> {
     const resolvedAssessment = await this.resolveAnalyzedAssessment(changeId);
+    const mode: AnalysisDataMode = resolvedAssessment.mode ?? 'DEMO';
     const proposal = await this.remediationService.getLatestProposal(
       resolvedAssessment.changeId
     );
+    const rawSummary = toRovoRemediationSummary(proposal);
+    const remediationSummary =
+      rawSummary && rawSummary.tasks.length > ROVO_MAX_BOUND_ITEMS
+        ? {
+            ...rawSummary,
+            tasks: rawSummary.tasks.slice(0, ROVO_MAX_BOUND_ITEMS),
+          }
+        : rawSummary;
+
+    const modeLabel = formatModeLabel(mode, resolvedAssessment.projectKey);
+    const summary = remediationSummary
+      ? `${modeLabel} Change ${resolvedAssessment.changeId}: remediation proposal ${remediationSummary.proposalId} (${remediationSummary.status}, ${remediationSummary.taskCount} task(s), ${remediationSummary.createdJiraIssueKeys.length} Jira issue(s) created).`
+      : `${modeLabel} Change ${resolvedAssessment.changeId}: impact analysis exists, no remediation proposal created yet.`;
+
     return {
       changeId: resolvedAssessment.changeId,
-      remediationSummary: toRovoRemediationSummary(proposal),
+      mode,
+      ...(resolvedAssessment.projectKey
+        ? { projectKey: resolvedAssessment.projectKey }
+        : {}),
+      summary,
+      remediationSummary,
       guardrails: [...ROVO_GUARDRAILS],
     };
   }
@@ -293,80 +384,125 @@ export class RovoIntegrationService {
     proposal: RemediationProposal | undefined
   ): RovoContextInvestigation {
     const { byClassification } = assessment.summaryCounts;
+    const mode: AnalysisDataMode = assessment.mode ?? 'DEMO';
     const evidenceMap = new Map<string, Evidence>(
       assessment.evidence.map((ev) => [ev.id, ev])
     );
 
-    const evidenceSources = assessment.evidence.map(toRovoEvidenceRecord);
-    const evidenceGaps = evidenceSources.filter((ev) => ev.status !== 'CURRENT');
+    // Order findings deterministically by risk & evidence urgency so bounded output keeps highest-risk items.
+    const rankedFindings = rankFindingsByReviewPriority(assessment.findings).map(
+      (entry) => entry.finding
+    );
+    const orderedEvidence = [...assessment.evidence].sort((a, b) => {
+      const diff = EVIDENCE_SEVERITY_RANK[b.status] - EVIDENCE_SEVERITY_RANK[a.status];
+      return diff !== 0 ? diff : a.id.localeCompare(b.id);
+    });
 
-    const allFindings = assessment.findings.map((f) =>
-      toRovoFindingView(f, evidenceMap)
-    );
+    const impactSummary =
+      assessment.impactSummary ??
+      buildImpactSummaryReport({
+        findings: assessment.findings,
+        evidence: assessment.evidence,
+        summaryCounts: assessment.summaryCounts,
+        mode,
+        ...(assessment.projectKey ? { projectKey: assessment.projectKey } : {}),
+      });
 
-    const affectedVehicleVariants = allFindings.filter(
-      (f) => f.type === 'VEHICLE_VARIANT'
-    );
-    const affectedComponents = allFindings.filter(
-      (f) => f.type === 'COMPONENT'
-    );
-    const relevantProceduresAndSpecs = allFindings.filter(
-      (f) => f.type === 'SPECIFICATION' || f.type === 'VALIDATION_PROCEDURE'
-    );
-    const qualityInvestigations = allFindings.filter(
-      (f) => f.type === 'QUALITY_INVESTIGATION'
-    );
-
-    const dependencyPaths: RovoDependencyPathView[] = assessment.findings.map(
-      (f) => ({
-        findingId: f.id,
-        nodeId: f.node.id,
-        code: f.node.code,
-        classification: f.classification,
-        depth: f.depth,
-        relationshipPath: f.relationshipPath,
-        edgeIds: f.edgeIds,
-        alternatePathCount: f.alternatePathCount,
-      })
-    );
-
-    const modeLabel =
-      assessment.mode === 'LIVE'
-        ? `[LIVE Jira project ${assessment.projectKey ?? 'UNKNOWN'}]`
-        : '[DEMO seeded dataset]';
-
+    const totalAvailableCount = rankedFindings.length;
+    const modeLabel = formatModeLabel(mode, assessment.projectKey);
     const summary = [
       `${modeLabel} Change ${assessment.changeId}: ${assessment.summaryCounts.totalFindings} affected downstream record(s)`,
-      `(${affectedVehicleVariants.length} vehicle variant(s), ${affectedComponents.length} component(s),`,
-      `${relevantProceduresAndSpecs.length} spec/validation procedure(s), ${qualityInvestigations.length} quality investigation(s));`,
+      `(${impactSummary.vehicleVariantsAffected} vehicle variant(s), ${impactSummary.componentsAffected} component(s),`,
+      `${impactSummary.specificationsAndValidationAffected} spec/validation procedure(s), ${impactSummary.qualityInvestigationsAffected} quality investigation(s));`,
       `classifications: ${byClassification.CONFIRMED} CONFIRMED, ${byClassification.POTENTIAL} POTENTIAL, ${byClassification.UNKNOWN} UNKNOWN;`,
-      `${evidenceGaps.length} evidence gap(s) detected requiring human review.`,
+      `${impactSummary.evidenceGapCount} evidence gap(s) detected requiring human review.`,
     ].join(' ');
 
-    return {
-      available: true,
-      manifestConfigured: true,
-      runtimeAvailabilityMode: 'JIRA_RUNTIME_BRIDGE',
-      statusMessage:
-        'Rovo agent and read-only GET actions are configured in manifest.yml. Rovo availability is checked by the Jira runtime (rovo.isEnabled()) and depends on tenant entitlement.',
-      changeId: assessment.changeId,
-      mode: assessment.mode ?? 'DEMO',
-      ...(assessment.projectKey ? { projectKey: assessment.projectKey } : {}),
-      summary,
-      confirmedFindingsCount: byClassification.CONFIRMED,
-      potentialFindingsCount: byClassification.POTENTIAL,
-      unknownFindingsCount: byClassification.UNKNOWN,
-      affectedVehicleVariants,
-      affectedComponents,
-      relevantProceduresAndSpecs,
-      qualityInvestigations,
-      allFindings,
-      evidenceGaps,
-      evidenceSources,
-      dependencyPaths,
-      assessmentWarnings: [...assessment.warnings],
-      remediationSummary: toRovoRemediationSummary(proposal),
-      guardrails: [...ROVO_GUARDRAILS],
+    const buildBoundedResponse = (itemLimit: number): RovoContextInvestigation => {
+      const limitedFindings = rankedFindings.slice(0, itemLimit);
+      const allFindings = limitedFindings.map((f) =>
+        toRovoFindingView(f, evidenceMap)
+      );
+
+      const affectedVehicleVariants = allFindings.filter(
+        (f) => f.type === 'VEHICLE_VARIANT'
+      );
+      const affectedComponents = allFindings.filter(
+        (f) => f.type === 'COMPONENT'
+      );
+      const relevantProceduresAndSpecs = allFindings.filter(
+        (f) => f.type === 'SPECIFICATION' || f.type === 'VALIDATION_PROCEDURE'
+      );
+      const qualityInvestigations = allFindings.filter(
+        (f) => f.type === 'QUALITY_INVESTIGATION'
+      );
+
+      const dependencyPaths: RovoDependencyPathView[] = limitedFindings.map(
+        (f) => ({
+          findingId: f.id,
+          nodeId: f.node.id,
+          code: f.node.code,
+          classification: f.classification,
+          depth: f.depth,
+          relationshipPath: f.relationshipPath,
+          edgeIds: f.edgeIds,
+          alternatePathCount: f.alternatePathCount,
+        })
+      );
+
+      const evidenceSources = orderedEvidence
+        .slice(0, itemLimit)
+        .map(toRovoEvidenceRecord);
+      const evidenceGaps = orderedEvidence
+        .filter((ev) => ev.status !== 'CURRENT')
+        .slice(0, itemLimit)
+        .map(toRovoEvidenceRecord);
+
+      const truncated =
+        limitedFindings.length < totalAvailableCount ||
+        evidenceSources.length < orderedEvidence.length;
+      const truncationNotice = truncated
+        ? `Bounded to top ${limitedFindings.length} of ${totalAvailableCount} findings and ${evidenceSources.length} of ${orderedEvidence.length} evidence records ranked by risk priority (CONFLICTING/MISSING/OUTDATED & UNKNOWN/POTENTIAL first) to stay cleanly inside Forge's 5 MB Rovo limit.`
+        : undefined;
+
+      return {
+        available: true,
+        manifestConfigured: true,
+        runtimeAvailabilityMode: 'JIRA_RUNTIME_BRIDGE',
+        statusMessage:
+          'Rovo agent and read-only GET actions are configured in manifest.yml. Rovo availability is checked by the Jira runtime (rovo.isEnabled()) and depends on tenant entitlement.',
+        changeId: assessment.changeId,
+        mode,
+        ...(assessment.projectKey ? { projectKey: assessment.projectKey } : {}),
+        summary,
+        confirmedFindingsCount: byClassification.CONFIRMED,
+        potentialFindingsCount: byClassification.POTENTIAL,
+        unknownFindingsCount: byClassification.UNKNOWN,
+        impactSummary,
+        needsHumanReviewFirst: impactSummary.needsHumanReviewFirst,
+        affectedVehicleVariants,
+        affectedComponents,
+        relevantProceduresAndSpecs,
+        qualityInvestigations,
+        allFindings,
+        evidenceGaps,
+        evidenceSources,
+        dependencyPaths,
+        assessmentWarnings: [...assessment.warnings].slice(0, itemLimit),
+        remediationSummary: toRovoRemediationSummary(proposal),
+        truncated,
+        totalAvailableCount,
+        ...(truncationNotice ? { truncationNotice } : {}),
+        guardrails: [...ROVO_GUARDRAILS],
+      };
     };
+
+    for (const limit of [ROVO_MAX_BOUND_ITEMS, 25, 15, 8, 3]) {
+      const candidate = buildBoundedResponse(limit);
+      if (Buffer.byteLength(JSON.stringify(candidate), 'utf8') <= ROVO_SAFE_RESPONSE_BYTES) {
+        return candidate;
+      }
+    }
+    return buildBoundedResponse(3);
   }
 }

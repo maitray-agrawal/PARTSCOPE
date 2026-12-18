@@ -120,6 +120,27 @@ function scoreFindingForReview(finding: ImpactFinding): {
   return { score, reasons };
 }
 
+export interface RankedFindingEntry {
+  finding: ImpactFinding;
+  score: number;
+  reasons: string[];
+}
+
+export function rankFindingsByReviewPriority(
+  findings: readonly ImpactFinding[]
+): RankedFindingEntry[] {
+  return findings
+    .map((finding) => {
+      const { score, reasons } = scoreFindingForReview(finding);
+      return { finding, score, reasons };
+    })
+    .sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      if (a.finding.depth !== b.finding.depth) return a.finding.depth - b.finding.depth;
+      return a.finding.node.code.localeCompare(b.finding.node.code);
+    });
+}
+
 /**
  * Deterministically computes an executive impact summary and ranked human review
  * queue strictly from persisted/calculated Assessment findings and evidence.
@@ -136,16 +157,7 @@ export function buildImpactSummaryReport(
     input.summaryCounts ??
     computeSummaryCountsFromArrays(input.findings, input.evidence);
 
-  const scored = input.findings
-    .map((finding) => {
-      const { score, reasons } = scoreFindingForReview(finding);
-      return { finding, score, reasons };
-    })
-    .sort((a, b) => {
-      if (b.score !== a.score) return b.score - a.score;
-      if (a.finding.depth !== b.finding.depth) return a.finding.depth - b.finding.depth;
-      return a.finding.node.code.localeCompare(b.finding.node.code);
-    });
+  const scored = rankFindingsByReviewPriority(input.findings);
 
   const needsHumanReviewFirst: RankedReviewItem[] = scored
     .slice(0, Math.max(0, maxQueueItems))

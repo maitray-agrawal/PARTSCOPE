@@ -3,6 +3,8 @@ import type {
   Assessment,
   EngineeringChange,
   Evidence,
+  ImpactSummaryReport,
+  RankedReviewItem,
   RemediationProposal,
 } from './types';
 
@@ -209,6 +211,7 @@ export interface RovoFindingView {
   evidenceIds: string[];
   evidenceReferences: string[];
   evidenceStatus: string;
+  url?: string | null;
 }
 
 export interface RovoEvidenceRecord {
@@ -258,12 +261,14 @@ export interface RovoContextInvestigation {
   runtimeAvailabilityMode: 'JIRA_RUNTIME_BRIDGE';
   statusMessage: string;
   changeId: string;
-  mode?: AnalysisDataMode;
+  mode: AnalysisDataMode;
   projectKey?: string;
   summary: string;
   confirmedFindingsCount: number;
   potentialFindingsCount: number;
   unknownFindingsCount: number;
+  impactSummary: ImpactSummaryReport;
+  needsHumanReviewFirst: RankedReviewItem[];
   affectedVehicleVariants: RovoFindingView[];
   affectedComponents: RovoFindingView[];
   relevantProceduresAndSpecs: RovoFindingView[];
@@ -274,11 +279,17 @@ export interface RovoContextInvestigation {
   dependencyPaths: RovoDependencyPathView[];
   assessmentWarnings: string[];
   remediationSummary: RovoRemediationSummary | null;
+  truncated: boolean;
+  totalAvailableCount: number;
+  truncationNotice?: string;
   guardrails: string[];
 }
 
 export interface RovoEvidenceActionResponse {
   changeId: string;
+  mode: AnalysisDataMode;
+  projectKey?: string;
+  summary: string;
   requestedEvidenceId: string | null;
   evidenceFound: boolean;
   evidence: Evidence[];
@@ -288,12 +299,18 @@ export interface RovoEvidenceActionResponse {
     missing: number;
     conflicting: number;
   };
+  truncated: boolean;
+  totalAvailableCount: number;
+  truncationNotice?: string;
   warnings: string[];
   guardrails: string[];
 }
 
 export interface RovoRemediationActionResponse {
   changeId: string;
+  mode: AnalysisDataMode;
+  projectKey?: string;
+  summary: string;
   remediationSummary: RovoRemediationSummary | null;
   guardrails: string[];
 }

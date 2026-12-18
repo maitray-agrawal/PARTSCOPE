@@ -23,6 +23,7 @@ import {
   EVIDENCE_SEVERITY_RANK,
   ROVO_GUARDRAILS,
 } from '../../../shared/constants';
+import { buildImpactSummaryReport } from '../../../shared/impactSummary';
 import type {
   Assessment,
   AssessmentSummaryCounts,
@@ -1244,6 +1245,14 @@ export function createMockService(
         })
       );
 
+      const impactSummary = buildImpactSummaryReport({
+        findings: assessment.findings,
+        evidence: assessment.evidence,
+        summaryCounts: assessment.summaryCounts,
+        mode: assessment.mode ?? 'DEMO',
+        ...(assessment.projectKey ? { projectKey: assessment.projectKey } : {}),
+      });
+
       const investigation: RovoContextInvestigation = {
         available: true,
         manifestConfigured: true,
@@ -1251,10 +1260,14 @@ export function createMockService(
         statusMessage:
           'Simulated read-only Rovo summary over retrieved synthetic PARTSCOPE records; runtime availability is checked by the Jira runtime.',
         changeId: change.id,
+        mode: change.mode ?? 'DEMO',
+        ...(change.projectKey ? { projectKey: change.projectKey } : {}),
         summary: change.summary,
         confirmedFindingsCount: assessment.summaryCounts.byClassification.CONFIRMED,
         potentialFindingsCount: assessment.summaryCounts.byClassification.POTENTIAL,
         unknownFindingsCount: assessment.summaryCounts.byClassification.UNKNOWN,
+        impactSummary,
+        needsHumanReviewFirst: impactSummary.needsHumanReviewFirst,
         affectedVehicleVariants: allFindings.filter(
           (f) => f.type === 'VEHICLE_VARIANT'
         ),
@@ -1276,6 +1289,8 @@ export function createMockService(
         remediationSummary: toSanitizedRemediationSummary(
           proposals.get(change.id)
         ),
+        truncated: false,
+        totalAvailableCount: allFindings.length,
         guardrails: [...ROVO_GUARDRAILS],
       };
 

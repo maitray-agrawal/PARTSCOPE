@@ -99,7 +99,7 @@ describe('Rovo Read-Only Integration & Privacy', () => {
     expect(evById.get('EV-CONFLICT-401')?.status).toBe('CONFLICTING');
     expect(evById.get('EV-UNRESOLVED-701')?.sourceReference).toBe('MISSING');
     expect(byNode.get('QI-2026-07')?.evidenceReferences).toContain(
-      'EV-UNRESOLVED-701:MISSING (MISSING)'
+      'EV-UNRESOLVED-701 · MISSING [MISSING]'
     );
 
     expect(data.dependencyPaths).toHaveLength(8);
@@ -627,5 +627,108 @@ describe('Rovo Read-Only Integration & Privacy', () => {
     expect(ambigRes.error?.message).toContain(secondChange.id);
     expect(setsAfterSetup).toBeGreaterThan(0);
     expect(setCalls).toBe(setsBeforeAmbiguousCheck);
+  });
+
+  it('F-02: bounds oversized payloads under 250 KB by priority, adds mode/projectKey/summary to all 3 actions, and includes finding citation URLs and needsHumanReviewFirst', async () => {
+    const storage = new InMemoryStorageAdapter();
+    const bulkJira: JiraClient = {
+      createIssue: async () => ({ id: '1', key: 'MASS-1', url: null }),
+      findIssuesByLabel: async () => [],
+      verifyProject: async (key) => ({ id: '88', key, name: 'Massive Project' }),
+      fetchProjectIssuesPaginated: async () => ({
+        issues: Array.from({ length: 120 }, (_, i) => {
+          const isHighestRisk = i === 115;
+          return {
+            id: String(7000 + i),
+            key: `MASS-${i + 1}`,
+            summary: isHighestRisk
+              ? 'Conflicting Quality Investigation on Airbag Sensor'
+              : `Routine assembly task ${i + 1} ${'R'.repeat(600)}`,
+            descriptionText: isHighestRisk
+              ? 'Active defect conflicting with release.'
+              : 'D'.repeat(2000),
+            issueType: isHighestRisk ? 'Bug' : 'Task',
+            status: isHighestRisk ? 'Blocked' : 'Done',
+            statusCategory: isHighestRisk ? 'indeterminate' : 'done',
+            components: [isHighestRisk ? 'Airbag' : 'Packaging'],
+            labels: ['bulk'],
+            fixVersions: ['MY27'],
+            updated: '2026-12-15T00:00:00.000Z',
+            url: `https://one-atlas-euxm.atlassian.net/browse/MASS-${i + 1}`,
+            links:
+              i === 0
+                ? [
+                    {
+                      typeName: 'Blocks',
+                      direction: 'outward',
+                      linkLabel: 'blocks',
+                      targetKey: 'MASS-116',
+                    },
+                  ]
+                : [],
+          };
+        }),
+        truncated: false,
+        warnings: [],
+        pagesFetched: 2,
+      }),
+    };
+
+    const container = createPartscopeContainer(storage, bulkJira);
+    const liveChange = await container.changeService.registerLiveChange({
+      projectKey: 'MASS',
+      changeReference: 'ECN-MASS-1',
+      supplier: 'Apex Airbag',
+      oldComponentId: 'MASS-1',
+      proposedComponentId: 'ABG-200',
+      summary: 'Test Rovo bounding on large live project',
+    });
+    await container.assessmentService.analyzeChange(liveChange.id);
+
+    const unified = createRovoActionHandler(container.rovoService);
+
+    const ctxRes = (await unified(
+      { inputs: { changeId: liveChange.id } },
+      { actionKey: 'get-assessment-context' }
+    )) as ApiResponse<RovoContextInvestigation>;
+    expect(ctxRes.ok).toBe(true);
+    const ctxData = ctxRes.data!;
+    expect(ctxData.mode).toBe('LIVE');
+    expect(ctxData.projectKey).toBe('MASS');
+    expect(ctxData.summary).toContain('[LIVE Jira project MASS]');
+    expect(ctxData.truncated).toBe(true);
+    expect(ctxData.totalAvailableCount).toBe(119);
+    expect(ctxData.truncationNotice).toContain('Bounded to top');
+    expect(Buffer.byteLength(JSON.stringify(ctxData), 'utf8')).toBeLessThanOrEqual(
+      250 * 1024
+    );
+    // Riskiest item (MASS-116 Bug / CONFLICTING) must be ranked first and retained
+    expect(ctxData.needsHumanReviewFirst[0].code).toBe('MASS-116');
+    expect(ctxData.allFindings[0].code).toBe('MASS-116');
+    expect(ctxData.allFindings[0].url).toBe(
+      'https://one-atlas-euxm.atlassian.net/browse/MASS-116'
+    );
+
+    const evRes = (await unified(
+      { inputs: { changeId: liveChange.id } },
+      { actionKey: 'get-evidence-details' }
+    )) as ApiResponse<RovoEvidenceActionResponse>;
+    expect(evRes.ok).toBe(true);
+    expect(evRes.data?.mode).toBe('LIVE');
+    expect(evRes.data?.projectKey).toBe('MASS');
+    expect(evRes.data?.summary).toContain('[LIVE Jira project MASS]');
+    expect(evRes.data?.truncated).toBe(true);
+    expect(
+      Buffer.byteLength(JSON.stringify(evRes.data), 'utf8')
+    ).toBeLessThanOrEqual(250 * 1024);
+
+    const remRes = (await unified(
+      { inputs: { changeId: liveChange.id } },
+      { actionKey: 'get-remediation-summary' }
+    )) as ApiResponse<RovoRemediationActionResponse>;
+    expect(remRes.ok).toBe(true);
+    expect(remRes.data?.mode).toBe('LIVE');
+    expect(remRes.data?.projectKey).toBe('MASS');
+    expect(remRes.data?.summary).toContain('[LIVE Jira project MASS]');
   });
 });
