@@ -8,6 +8,6 @@
 |---|---|---|---|
 | **TASK 0** | Tag `pre-overnight-main`, backup branch push, ff-only merge onto `main`, push `main`, write `STATE.md` & `PROGRESS.md` | **DONE** | `5027805` (tag `pre-overnight-main` @ `a9c6375`; backup `quality/codegeist-winner-readiness` @ `e72bd70`; CI: `NOT CHECKED - verify in GitHub Actions tab`) |
 | **TASK 1** | One true story across all docs (`KI-05`/`KI-07`, archive blended drafts, HOLD/PROMOTE packs, secrets scan, video script) | **DONE** | Recorded in this commit on `main` |
-| **TASK 2** | Agent robustness (`F-01` shapes, deterministic LLM output, `F-13` tests, security hardening checklist) | **PENDING** | — |
+| **TASK 2** | Agent robustness (`477cacb` for 2a/2b/2c shapes/summary/determinism/zero-writes; 2d `F-13` multi-analysis & LIVE project-key lock tests; 2e hardening checklist verified; `F-10` kept deferred) | **DONE** | `477cacb` + current commit on `main` |
 | **TASK 3** | LIVE sample-data seeder (UI + resolver, human confirmation, idempotent, revertable, tests) | **PENDING** | — |
 | **TASK 4** | Final dev deploy, `MANUAL_ACCEPTANCE.md`, `OVERNIGHT_REPORT.md`, final `main` push | **PENDING** | — |

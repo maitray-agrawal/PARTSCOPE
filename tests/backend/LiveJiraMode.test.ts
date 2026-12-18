@@ -960,4 +960,122 @@ describe('LiveProjectService & Resolver — Graph Traversal, Edge Cases, KVS Iso
     expect(aliceRevoked.ok).toBe(false);
     expect(aliceRevoked.error?.code).toBe('PERMISSION_DENIED');
   });
+
+  it('Task-2d: maintains distinct analyses within one Jira project and enforces pre-creation update + post-creation lock on a LIVE change', async () => {
+    const storage = new InMemoryStorageAdapter();
+    const jira = createRichJiraMock();
+    const container = createPartscopeContainer(storage, jira);
+    const handlers = createPartscopeHandlers(container);
+    const ctx = { accountId: 'eng-multi-1' };
+
+    // 1) Two distinct analyses for different components in the same AUTO project, PLUS a second change on AUTO-1
+    const regA = await handlers[RESOLVER_OPERATIONS.REGISTER_LIVE_CHANGE]({
+      payload: {
+        projectKey: 'AUTO',
+        changeReference: 'ECN-AUTO-A',
+        supplier: 'Apex',
+        oldComponentId: 'AUTO-1',
+        proposedComponentId: 'BRK-204B-A',
+        summary: 'First AUTO-1 analysis',
+        maxDepth: 2,
+      },
+      context: ctx,
+    });
+    expect(regA.ok).toBe(true);
+    await new Promise((r) => setTimeout(r, 2));
+    const regA2 = await handlers[RESOLVER_OPERATIONS.REGISTER_LIVE_CHANGE]({
+      payload: {
+        projectKey: 'AUTO',
+        changeReference: 'ECN-AUTO-A2',
+        supplier: 'Apex',
+        oldComponentId: 'AUTO-1',
+        proposedComponentId: 'BRK-204B-A2',
+        summary: 'Second AUTO-1 revision analysis',
+        maxDepth: 4,
+      },
+      context: ctx,
+    });
+    const regB = await handlers[RESOLVER_OPERATIONS.REGISTER_LIVE_CHANGE]({
+      payload: {
+        projectKey: 'AUTO',
+        changeReference: 'ECN-AUTO-B',
+        supplier: 'Apex',
+        oldComponentId: 'AUTO-3',
+        proposedComponentId: 'HRN-300B',
+        summary: 'Separate AUTO-3 harness analysis in same project',
+        maxDepth: 3,
+      },
+      context: ctx,
+    });
+    expect(regA2.ok && regB.ok).toBe(true);
+    const idA = regA.data!.change.id;
+    const idA2 = regA2.data!.change.id;
+    const idB = regB.data!.change.id;
+    expect(new Set([idA, idA2, idB]).size).toBe(3);
+
+    const [anA, anA2, anB] = await Promise.all([
+      handlers[RESOLVER_OPERATIONS.ANALYZE_CHANGE]({ payload: { changeId: idA }, context: ctx }),
+      handlers[RESOLVER_OPERATIONS.ANALYZE_CHANGE]({ payload: { changeId: idA2 }, context: ctx }),
+      handlers[RESOLVER_OPERATIONS.ANALYZE_CHANGE]({ payload: { changeId: idB }, context: ctx }),
+    ]);
+    expect(anA.ok && anA2.ok && anB.ok).toBe(true);
+    expect(anA.data?.assessment.findings.some((f) => f.node.code === 'AUTO-5')).toBe(false);
+    expect(anA2.data?.assessment.findings.some((f) => f.node.code === 'AUTO-5')).toBe(true);
+    expect(anB.data?.assessment.rootComponentId).not.toBe(anA.data?.assessment.rootComponentId);
+
+    // Exact changeId lookup in Rovo resolves unambiguously while shared ref is isolated
+    const rovoA2 = await handlers[RESOLVER_OPERATIONS.INVESTIGATE_WITH_ROVO]({
+      payload: { changeId: idA2 },
+      context: ctx,
+    });
+    expect(rovoA2.ok).toBe(true);
+    expect(rovoA2.data?.changeId).toBe(idA2);
+
+    // 2) LIVE change Decision Room workflow: propose -> update target project pre-creation -> approve -> create -> post-creation lock
+    const proposed = await handlers[RESOLVER_OPERATIONS.PROPOSE_REMEDIATION]({
+      payload: { changeId: idA, targetProjectKey: 'AUTO' },
+      context: ctx,
+    });
+    expect(proposed.ok).toBe(true);
+    const proposalId = proposed.data!.proposal.id;
+    expect(proposed.data!.proposal.targetProjectKey).toBe('AUTO');
+
+    const updatedProj = await handlers[RESOLVER_OPERATIONS.UPDATE_PROPOSAL_PROJECT]({
+      payload: { changeId: idA, proposalId, targetProjectKey: 'EMPTY' },
+      context: ctx,
+    });
+    expect(updatedProj.ok).toBe(true);
+    expect(updatedProj.data!.proposal.targetProjectKey).toBe('EMPTY');
+    expect(updatedProj.data!.proposal.tasks.every((t) => t.targetProjectKey === 'EMPTY')).toBe(true);
+
+    const approved = await handlers[RESOLVER_OPERATIONS.RECORD_REMEDIATION_DECISION]({
+      payload: {
+        changeId: idA,
+        proposalId,
+        decision: 'APPROVE',
+        approvedTaskIds: [updatedProj.data!.proposal.tasks[0].id],
+      },
+      context: ctx,
+    });
+    expect(approved.ok).toBe(true);
+
+    const created = await handlers[RESOLVER_OPERATIONS.CREATE_REMEDIATION]({
+      payload: {
+        changeId: idA,
+        proposalId,
+        idempotencyKey: 'live-idem-1',
+      },
+      context: ctx,
+    });
+    expect(created.ok).toBe(true);
+    expect(created.data?.createdIssueKeys).toEqual(['EMPTY-999']);
+
+    // Post-creation lock must block subsequent project key changes
+    const lockedUpdate = await handlers[RESOLVER_OPERATIONS.UPDATE_PROPOSAL_PROJECT]({
+      payload: { changeId: idA, proposalId, targetProjectKey: 'AUTO' },
+      context: ctx,
+    });
+    expect(lockedUpdate.ok).toBe(false);
+    expect(lockedUpdate.error?.code).toBe('CONFLICT');
+  });
 });

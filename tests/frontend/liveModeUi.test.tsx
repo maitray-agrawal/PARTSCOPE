@@ -346,4 +346,93 @@ describe('[ui-interaction] Guided LIVE Jira workflow, Impact Summary, and Clicka
     expect(oldPartInput.value).toBe('');
     expect(screen.queryByText(/Scanned PSQA/i)).not.toBeInTheDocument();
   });
+
+  it('Task-2d UI: allows pre-creation target project update and locks project key after Jira creation on a LIVE change', async () => {
+    const user = userEvent.setup();
+    const { service } = createLiveBackendHarness();
+
+    render(
+      <App
+        service={service}
+        serviceMode="mock"
+        initialDataMode="LIVE"
+        initialScreen="register"
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByLabelText(/Accessible Jira projects/i)).toBeInTheDocument();
+    });
+    await user.click(screen.getByRole('button', { name: /Scan Jira project/i }));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /BRK-204/i })).toBeInTheDocument();
+    });
+    await user.click(screen.getByRole('button', { name: /BRK-204/i }));
+    await user.type(screen.getByLabelText(/Supplier \*/i), 'Apex Live Lock');
+    await user.type(screen.getByLabelText(/Proposed part \*/i), 'BRK-204B-LOCK');
+    await user.click(screen.getByRole('button', { name: /^Register change$/ }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Run impact analysis/i })).toBeInTheDocument();
+    });
+    await user.click(screen.getByRole('button', { name: /Run impact analysis/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/Analysis complete:/i)).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Decision Room' }));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Propose Remediation Tasks/i })).toBeInTheDocument();
+    });
+    // Live change from PSQA should prefill or accept PSQA before proposal
+    const targetInput = screen.getByLabelText(/Target Jira project key/i) as HTMLInputElement;
+    if (!targetInput.value) {
+      await user.type(targetInput, 'PSQA');
+    }
+    await user.click(screen.getByRole('button', { name: /Propose Remediation Tasks/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Update Project Key' })).toBeInTheDocument();
+    });
+
+    // Update target Jira project key from PSQA to EMPTY pre-creation
+    const editProjectInput = screen.getByLabelText(/Change target Jira project key/i);
+    await user.clear(editProjectInput);
+    await user.type(editProjectInput, 'EMPTY');
+    await user.click(screen.getByRole('button', { name: 'Update Project Key' }));
+
+    await waitFor(() => {
+      expect(screen.getAllByText('EMPTY').length).toBeGreaterThanOrEqual(1);
+    });
+
+    // Human-gated approve -> confirm Jira task creation
+    await user.click(screen.getByRole('button', { name: 'Approve All Tasks' }));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Confirm Approval' })).toBeInTheDocument();
+    });
+    await user.click(screen.getByRole('button', { name: 'Confirm Approval' }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /^Create Jira Tasks/i })).toBeEnabled();
+    });
+    await user.click(screen.getByRole('button', { name: /^Create Jira Tasks/i }));
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: 'Confirm Jira Issue Creation' })
+      ).toBeInTheDocument();
+    });
+    await user.click(
+      screen.getByRole('button', { name: 'Confirm Jira Issue Creation' })
+    );
+
+    await waitFor(() => {
+      expect(screen.getAllByText(/EMPTY-9001/i).length).toBeGreaterThanOrEqual(1);
+      expect(screen.getByText(/Locked after Jira issue creation/i)).toBeInTheDocument();
+    });
+
+    // Post-creation lock must prevent editing the target project key
+    expect(
+      screen.queryByRole('button', { name: 'Update Project Key' })
+    ).not.toBeInTheDocument();
+  });
 });
