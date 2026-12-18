@@ -7,32 +7,34 @@ PARTSCOPE is a native **Atlassian Forge** application for **Jira Cloud** and **A
 
 ---
 
-## 1. Problem Statement
+## 1. Who This Is For & Problem Statement
 
-When an automotive Tier-1/Tier-2 supplier discontinues or substitutes a component—for example, replacing connector **`P-204`** with **`P-204B`**—the operational impact extends well beyond procurement. Downstream wiring harness assemblies, vehicle variants, environmental specifications, thermal/latch validation procedures, and open quality investigations may all be affected.
+**Target Persona:** Automotive component release engineers, hardware/systems engineers, quality & validation leads, and Engineering Change Notice (ECN/PCN) review boards operating inside **Jira Cloud**.
 
-Tracking dependencies manually across disconnected spreadsheets, static PDFs, and ad-hoc tickets creates two severe engineering risks:
-1. Missed downstream impacts on specs, test plans, or vehicle platforms.
-2. Implicitly treating uncertain, outdated, or missing evidence as confirmed fact before cross-functional review.
+When a Tier-1/Tier-2 automotive supplier discontinues or revises a component—for example, replacing connector **`P-204`** with **`P-204B`** or updating a bracket tracked in an engineering Jira project—engineers normally reconcile impact manually across Jira ticket searches, issue link tabs, outdated test spreadsheets, and email chains. That manual workflow creates two severe operational risks:
+1. Missed downstream impacts on components, vehicle variants, specifications, validation procedures, or quality investigations.
+2. Implicitly treating uncertain, outdated, conflicting, or missing evidence as confirmed fact before human sign-off.
 
 ---
 
-## 2. Solution Overview & Boundaries
+## 2. Solution Overview & Data Modes
 
-PARTSCOPE executes inside Jira Cloud (`jira:globalPage` and `jira:projectPage`) using Forge Custom UI, Node.js 22 Forge functions, `@forge/kvs`, Jira REST API v3, and a read-only `rovo:agent`.
+PARTSCOPE runs inside Jira Cloud (`jira:globalPage` and `jira:projectPage`) using React 19 Custom UI, Node.js 22 Forge functions, `@forge/kvs`, Jira REST API v3, and a read-only `rovo:agent` (`partscope-change-analyst`). It separates two explicit operational modes cleanly:
 
-**What PARTSCOPE does:**
-- Validates incoming component changes against the active schema-checked dependency dataset (`DependencyDatasetValidator` + `ComponentService`).
-- Computes deterministic multi-hop downstream reachability, alternate path counts, and cycle warnings (`ImpactEngine`).
-- Evaluates evidence completeness (`CURRENT`, `OUTDATED`, `MISSING`, `CONFLICTING`) without silencing unresolved references (`EvidenceService`).
-- Exposes privacy-minimized, strictly read-only context to **PARTSCOPE Change Analyst** (`rovo:agent` + 3 `GET` actions).
-- Separates **remediation proposal generation**, **explicit human approval**, and **confirmed Jira issue creation**.
+1. **`LIVE Jira Project` Mode *(branch `quality/codegeist-winner-readiness`)*:**
+   - Lists accessible Jira projects and scans a chosen Jira project via cursor-paginated `POST /rest/api/3/search/jql` (`nextPageToken`) with HTTP `429` (`Retry-After`) backoff and per-project TTL caching in `@forge/kvs` (`live-project:<KEY>`).
+   - Builds a project-isolated dependency graph across Jira **`issuelinks`** (`CONFIRMED`), external/unscanned issue links (`UNKNOWN`), and shared Jira **`components`**, **`labels`**, **`fixVersions`**, or configurable **part-number regex** mentions (`POTENTIAL`) up to configurable hop depth (`1–6`).
+   - Derives real evidence statuses (`CURRENT`, `OUTDATED`, `MISSING`, `CONFLICTING`) directly from Jira ticket metadata (stale update dates vs. root change, missing verification links, empty descriptions, conflicting issue dispositions) with clickable Jira issue-key citations.
+   - Surfaces ranked human review priorities (**Impact Summary**) and serves persisted LIVE findings + Jira URLs through the three read-only Rovo `GET` actions.
 
-**What PARTSCOPE explicitly does NOT do:**
+2. **`DEMO (Seeded Data)` Mode *(always clearly badged `DEMO`)*:**
+   - Bundles the schema-validated synthetic dataset `partscope-p204-external-v1` (`12` nodes on branch `quality/codegeist-winner-readiness`; `11` nodes in Production `v2.0.0`) so reviewers can immediately reproduce `P-204 → P-204B` (`8` findings, `4` evidence gaps including `EV-UNRESOLVED-701`) and `P-999 → P-999B` (`0`-impact check) without creating Jira tickets first.
+
+**Non-negotiable engineering boundaries:**
 - Does **not** automatically approve engineering substitutions or certify vehicle safety.
 - Does **not** grant write, approve, reject, or Jira-creation powers to Rovo AI.
-- Does **not** connect to live PLM/ERP systems (bundled dataset is 100% synthetic).
-- Does **not** promote `POTENTIAL` or `UNKNOWN` links into `CONFIRMED` findings without an explicit `CONFIRMED` graph path.
+- Does **not** promote `POTENTIAL` or `UNKNOWN` paths to `CONFIRMED` without an explicit `CONFIRMED` dependency edge.
+- Does **not** connect to external PLM/ERP databases (`KI-07` in [`docs/KNOWN_ISSUES.md`](docs/KNOWN_ISSUES.md)); LIVE mode reads Jira REST API v3 only within Forge scopes (`read:jira-work`, `storage:app`, `write:jira-work`).
 
 ---
 
@@ -40,12 +42,13 @@ PARTSCOPE executes inside Jira Cloud (`jira:globalPage` and `jira:projectPage`) 
 
 | Module / Screen | Key Capabilities |
 |---|---|
-| **Engineering Cockpit** | Displays live runtime mode (`MODE: FORGE`), active dataset diagnostics (`Dataset: 11 nodes (VALID)` on deployed `v2.0.0` / `v2.9.0`; `12 nodes (VALID)` on branch `1bb0ccf`), registered changes, KPI rollups, and analysis triggers. |
-| **Register Change** | Validates supplier reference, component substitution (`oldComponentId` ≠ `proposedComponentId`, both type `COMPONENT`), and optional Jira project key; provides `P-204 → P-204B` and `P-999 → P-999B` synthetic examples. |
-| **Impact Explorer** | Renders interactive SVG dependency graph + keyboard-accessible list view grouped by node type, preserving visual distinction across `CONFIRMED` (solid green), `POTENTIAL` (dashed amber), and `UNKNOWN` (dotted slate) with hop depth, path traces, and alternate-path counters (`+1 path`). |
-| **Evidence Matrix** | Lists every finding-to-evidence provenance link (`18` links in the P-204 demo), filters/sorts by gap status (`OUTDATED`, `MISSING`, `CONFLICTING`), and opens a read-only inspection drawer (e.g. unresolved reference `EV-UNRESOLVED-701`). |
-| **Decision Room** | Integrates `rovo.isEnabled()` runtime availability + read-only context preview, target Jira project key entry/pre-creation update (validated against Jira REST v3), modal-confirmed human `APPROVE`/`REJECT`, and separate modal-confirmed Jira creation (`POST /rest/api/3/issue`) with idempotency keys and correlation-label crash recovery. |
-| **Rovo Change Analyst** | `partscope-change-analyst` grounded strictly by three `GET` actions (`get-assessment-context`, `get-evidence-details`, `get-remediation-summary`) with reviewer `accountId` fields stripped. |
+| **Guided 4-Step Flow & Shell** | Top-level **`LIVE Jira Project`** vs **`DEMO (Seeded Data)`** switcher, clickable 4-step workflow bar (`1 Select project` → `2 Choose changed part` → `3 Review findings` → `4 Approve & create Jira tasks`), plain-language UX, and collapsible **`Diagnostics`** panel for technical catalog/adapter details. |
+| **Engineering Cockpit** | Lists registered `LIVE` and `DEMO` changes with explicit mode/project badges, KPI rollups, assessment/gap summaries, and Jira issue keys. |
+| **Register Change & Live Scanner** | Lists accessible Jira projects, scans selected projects with `maxDepth` (`1–6`) and configurable part-number regex, offers one-click scanned issue/component/part candidates, and keeps `P-204 → P-204B` / `P-999 → P-999B` clearly badged under **`DEMO`**. |
+| **Impact Explorer** | Displays deterministic **Impact Summary** + ranked **"Needs human review first"** queue, interactive SVG dependency graph + accessible list view distinguishing `CONFIRMED` (solid green), `POTENTIAL` (dashed amber), and `UNKNOWN` (dotted slate), plus clickable Jira issue citations. |
+| **Evidence Matrix** | Lists every finding-to-evidence link, filters/sorts by `OUTDATED`, `MISSING`, `CONFLICTING`, `CURRENT`, renders clickable Jira issue links, and provides a read-only provenance drawer. |
+| **Decision Room** | Integrates `rovo.isEnabled()` runtime checks + read-only Rovo preview, validated target Jira project key entry/pre-creation editing, modal-confirmed human `APPROVE`/`REJECT`, and separate modal-confirmed Jira issue creation (`POST /rest/api/3/issue`) with idempotency keys and correlation-label crash recovery. |
+| **Rovo Change Analyst** | `partscope-change-analyst` grounded strictly by three `GET` actions (`get-assessment-context`, `get-evidence-details`, `get-remediation-summary`) serving both `LIVE` and `DEMO` assessments with reviewer `accountId` fields stripped. |
 
 ---
 
@@ -181,7 +184,11 @@ All captures show genuine Atlassian Jira Cloud & Forge sessions:
 
 ## 10. Known Limitations
 
-All active limitations, deferred post-hackathon items, and deployment notes are documented transparently in [`docs/KNOWN_ISSUES.md`](docs/KNOWN_ISSUES.md).
+- **Live Jira Scan Scope:** Live Jira scanning caps paginated reads at `500` issues by default (configurable up to `1,000` issues per project) to stay cleanly inside Forge resolver execution limits, and infers `POTENTIAL` links from shared Jira components, labels, fixVersions, and part-number text matches that still require human verification.
+- **No Direct External PLM/ERP Connector (`KI-07`):** Live data comes from Jira Cloud REST API v3; offline BOMs/PLM feeds are not directly integrated in this release.
+- **Deployed vs. Branch State:** Production `v2.0.0` (`57fc8cf2`) and Development `v2.9.0` (`main @ a9c6375`) predate the `LIVE Jira Project` enhancements on branch `quality/codegeist-winner-readiness` (redeploy to Forge `development` is pending resolution of Atlassian's remote `Agent not allowed` Rovo validation check).
+
+All additional limitations, deferred post-hackathon items, and deployment notes are documented transparently in [`docs/KNOWN_ISSUES.md`](docs/KNOWN_ISSUES.md).
 
 ---
 

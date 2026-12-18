@@ -7,6 +7,7 @@ import {
   createRovoActionHandlers,
   ROVO_MAX_PAYLOAD_BYTES,
 } from '../../src/rovo/rovoActions';
+import { buildImpactSummaryReport } from '../../src/shared/impactSummary';
 import { ROVO_GUARDRAILS } from '../../src/shared/constants';
 import type {
   ApiResponse,
@@ -416,5 +417,119 @@ describe('Rovo Read-Only Integration & Privacy', () => {
     })) as ApiResponse<unknown>;
     expect(storageErr.ok).toBe(false);
     expect(storageErr.error?.code).toBe('INTERNAL_ERROR');
+  });
+
+  it('serves real LIVE Jira project findings, URLs, and priority rankings across all 3 GET Rovo actions with zero writes', async () => {
+    const storage = new InMemoryStorageAdapter();
+    let writeCalled = false;
+    const liveReadOnlyJira: JiraClient = {
+      createIssue: async () => {
+        writeCalled = true;
+        throw new Error('Rovo must never create Jira issues.');
+      },
+      findIssuesByLabel: async () => [],
+      verifyProject: async (key) => ({
+        id: '77',
+        key,
+        name: 'Chassis Live Engineering',
+      }),
+      fetchProjectIssuesPaginated: async () => ({
+        issues: [
+          {
+            id: '5001',
+            key: 'CHAS-1',
+            summary: 'Replace bracket BRK-900',
+            descriptionText: 'Main live ECN ticket for BRK-900.',
+            issueType: 'Task',
+            status: 'Done',
+            statusCategory: 'done',
+            components: ['Chassis'],
+            labels: ['ecn'],
+            fixVersions: ['MY27'],
+            updated: '2026-12-15T00:00:00.000Z',
+            url: 'https://one-atlas-euxm.atlassian.net/browse/CHAS-1',
+            links: [
+              {
+                typeName: 'Blocks',
+                direction: 'outward',
+                linkLabel: 'blocks',
+                targetKey: 'CHAS-2',
+              },
+            ],
+          },
+          {
+            id: '5002',
+            key: 'CHAS-2',
+            summary: 'Fatigue validation DVP for Sedan Chassis',
+            descriptionText: 'Detailed chassis fatigue bench procedure.',
+            issueType: 'Validation Task',
+            status: 'Blocked',
+            statusCategory: 'indeterminate',
+            components: ['Chassis'],
+            labels: ['validation'],
+            fixVersions: ['MY27'],
+            updated: '2026-10-01T00:00:00.000Z',
+            url: 'https://one-atlas-euxm.atlassian.net/browse/CHAS-2',
+            links: [],
+          },
+        ],
+        truncated: false,
+        warnings: [],
+        pagesFetched: 1,
+      }),
+    };
+
+    const container = createPartscopeContainer(storage, liveReadOnlyJira);
+    const liveChange = await container.changeService.registerLiveChange(
+      {
+        projectKey: 'CHAS',
+        changeReference: 'ECN-CHAS-900',
+        supplier: 'Atlas Chassis GmbH',
+        oldComponentId: 'CHAS-1',
+        proposedComponentId: 'BRK-900B',
+        summary: 'Replace chassis bracket BRK-900',
+      },
+      'acct-live-eng'
+    );
+    const { assessment } = await container.assessmentService.analyzeChange(
+      liveChange.id
+    );
+
+    const summary = buildImpactSummaryReport(assessment);
+    expect(summary.mode).toBe('LIVE');
+    expect(summary.projectKey).toBe('CHAS');
+    expect(summary.needsHumanReviewFirst[0].code).toBe('CHAS-2');
+    expect(summary.needsHumanReviewFirst[0].evidenceStatus).toBe('CONFLICTING');
+
+    const unified = createRovoActionHandler(container.rovoService);
+    const ctxRes = (await unified(
+      { changeId: liveChange.id },
+      { actionKey: 'get-assessment-context' }
+    )) as ApiResponse<RovoContextInvestigation>;
+    expect(ctxRes.ok).toBe(true);
+    expect(ctxRes.data?.mode).toBe('LIVE');
+    expect(ctxRes.data?.projectKey).toBe('CHAS');
+    expect(ctxRes.data?.summary).toContain('[LIVE Jira project CHAS]');
+    expect(ctxRes.data?.allFindings.map((f) => f.code)).toEqual(['CHAS-2']);
+    expect(ctxRes.data?.evidenceSources[0].url).toBe(
+      'https://one-atlas-euxm.atlassian.net/browse/CHAS-2'
+    );
+
+    const evRes = (await unified(
+      { changeId: liveChange.id, evidenceId: 'EV-JIRA-CHAS-2' },
+      { actionKey: 'get-evidence-details' }
+    )) as ApiResponse<RovoEvidenceActionResponse>;
+    expect(evRes.ok).toBe(true);
+    expect(evRes.data?.evidence[0].url).toBe(
+      'https://one-atlas-euxm.atlassian.net/browse/CHAS-2'
+    );
+
+    const remRes = (await unified(
+      { changeId: liveChange.id },
+      { actionKey: 'get-remediation-summary' }
+    )) as ApiResponse<RovoRemediationActionResponse>;
+    expect(remRes.ok).toBe(true);
+    expect(remRes.data?.remediationSummary).toBeNull();
+    expect(writeCalled).toBe(false);
   });
 });
