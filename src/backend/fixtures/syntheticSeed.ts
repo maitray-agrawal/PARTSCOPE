@@ -91,6 +91,15 @@ export const SYNTHETIC_SEED_DATASET: DependencyDataset = {
       revision: 'Rev A',
       ownerTeam: 'Mechanical Packaging',
     },
+    {
+      id: 'COMP-P-999B',
+      code: 'P-999B',
+      name: 'Isolated Bracket Clip Replacement (No Downstream Usage)',
+      type: 'COMPONENT',
+      revision: 'Rev B',
+      ownerTeam: 'Mechanical Packaging',
+      description: 'Proposed replacement for isolated bracket clip P-999 (no-impact control).',
+    },
   ],
   dependencies: [
     {

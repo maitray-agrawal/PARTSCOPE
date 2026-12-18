@@ -6,7 +6,10 @@ import type {
   ScanLiveProjectRequest,
   ScanLiveProjectResponse,
 } from '../../../shared/api';
-import { DEFAULT_LIVE_MAX_DEPTH } from '../../../shared/constants';
+import {
+  DEFAULT_LIVE_MAX_DEPTH,
+  DEMO_CHANGE_PRESETS,
+} from '../../../shared/constants';
 import type {
   AnalysisDataMode,
   Assessment,
@@ -840,38 +843,24 @@ export function ChangeRegistrationForm({
 
       {dataMode === 'DEMO' && (
         <div className="ps-row-actions" style={{ marginBottom: '14px' }}>
-          <button
-            type="button"
-            className="ps-btn"
-            onClick={() =>
-              applySample({
-                supplier: 'Kestrel Connect Systems',
-                changeReference: 'PCN-2026-204B-NEW',
-                oldComponentId: 'P-204',
-                proposedComponentId: 'P-204B',
-                summary:
-                  'Replacement connector P-204B with updated housing retention latch.',
-              })
-            }
-          >
-            Fill P-204 → P-204B example
-          </button>
-          <button
-            type="button"
-            className="ps-btn"
-            onClick={() =>
-              applySample({
-                supplier: 'Meridian Fasteners',
-                changeReference: 'PCN-2026-999B-NEW',
-                oldComponentId: 'P-999',
-                proposedComponentId: 'P-999B',
-                summary:
-                  'Surface finish revision on isolated bracket clip P-999 (no-impact check).',
-              })
-            }
-          >
-            Fill P-999 → P-999B (no-impact) example
-          </button>
+          {DEMO_CHANGE_PRESETS.map((preset) => (
+            <button
+              key={preset.id}
+              type="button"
+              className="ps-btn"
+              onClick={() =>
+                applySample({
+                  supplier: preset.supplier,
+                  changeReference: preset.changeReference,
+                  oldComponentId: preset.oldComponentId,
+                  proposedComponentId: preset.proposedComponentId,
+                  summary: preset.summary,
+                })
+              }
+            >
+              {preset.buttonLabel}
+            </button>
+          ))}
         </div>
       )}
 

@@ -106,3 +106,38 @@ export const ROVO_GUARDRAILS: readonly string[] = [
   'Rovo cannot approve engineering substitutions or certify vehicle safety.',
   'Jira issue creation requires explicit human approval recorded server-side.',
 ] as const;
+
+export interface DemoChangePreset {
+  readonly id: 'P204_CONNECTOR' | 'P999_NO_IMPACT';
+  readonly buttonLabel: string;
+  readonly supplier: string;
+  readonly changeReference: string;
+  readonly oldComponentId: string;
+  readonly proposedComponentId: string;
+  readonly summary: string;
+  readonly expectedFindingsCount: number;
+}
+
+export const DEMO_CHANGE_PRESETS: readonly DemoChangePreset[] = [
+  {
+    id: 'P204_CONNECTOR',
+    buttonLabel: 'Fill P-204 → P-204B example',
+    supplier: 'Kestrel Connect Systems',
+    changeReference: 'PCN-2026-204B-NEW',
+    oldComponentId: 'P-204',
+    proposedComponentId: 'P-204B',
+    summary: 'Replacement connector P-204B with updated housing retention latch.',
+    expectedFindingsCount: 8,
+  },
+  {
+    id: 'P999_NO_IMPACT',
+    buttonLabel: 'Fill P-999 → P-999B (no-impact) example',
+    supplier: 'Meridian Fasteners',
+    changeReference: 'PCN-2026-999B-NEW',
+    oldComponentId: 'P-999',
+    proposedComponentId: 'P-999B',
+    summary:
+      'Surface finish revision on isolated bracket clip P-999 (no-impact check).',
+    expectedFindingsCount: 0,
+  },
+] as const;

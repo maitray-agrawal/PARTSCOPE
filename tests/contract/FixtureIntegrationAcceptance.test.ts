@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import productionRuntimeDataset from '../../data/fixtures/p204-change-dataset.json';
 import { SYNTHETIC_SEED_DATASET } from '../../src/backend/fixtures/syntheticSeed';
+import { InMemoryStorageAdapter } from '../../src/backend/repositories/InMemoryStorageAdapter';
+import { createPartscopeContainer } from '../../src/backend/resolvers/partscopeResolver';
+import type { JiraClient } from '../../src/backend/services/JiraIntegrationService';
 import { validateExternalFixtureDataset } from '../../src/engine/DependencyDatasetValidator';
+import { MOCK_DEPENDENCY_DATASET } from '../../src/frontend/src/services/mockFixtures';
+import { DEMO_CHANGE_PRESETS } from '../../src/shared/constants';
 import type { DependencyDataset } from '../../src/shared/types';
 
 function cloneDataset(dataset: DependencyDataset): DependencyDataset {
@@ -87,5 +93,60 @@ describe('[contract] External Fixture Dataset Integration Acceptance', () => {
     const brokenEndpoint = cloneDataset(SYNTHETIC_SEED_DATASET);
     brokenEndpoint.dependencies[0].targetId = 'NODE-DOES-NOT-EXIST';
     expect(validateExternalFixtureDataset(brokenEndpoint).valid).toBe(false);
+  });
+
+  it('resolves and analyzes every UI DEMO_CHANGE_PRESET consistently across production runtime, legacy seed, and UI mock datasets', async () => {
+    const unusedJira: JiraClient = {
+      createIssue: async () => {
+        throw new Error('Not used');
+      },
+      findIssuesByLabel: async () => [],
+    };
+
+    const datasets: Array<{
+      label: string;
+      dataset?: DependencyDataset;
+      p204Count: number;
+    }> = [
+      {
+        label: 'default production GraphRepository (data/fixtures/p204-change-dataset.json)',
+        p204Count: 8,
+      },
+      {
+        label: 'explicit production JSON fixture',
+        dataset: productionRuntimeDataset as DependencyDataset,
+        p204Count: 8,
+      },
+      {
+        label: 'SYNTHETIC_SEED_DATASET',
+        dataset: SYNTHETIC_SEED_DATASET,
+        p204Count: 7,
+      },
+      {
+        label: 'MOCK_DEPENDENCY_DATASET',
+        dataset: MOCK_DEPENDENCY_DATASET,
+        p204Count: 8,
+      },
+    ];
+
+    for (const entry of datasets) {
+      for (const preset of DEMO_CHANGE_PRESETS) {
+        const storage = new InMemoryStorageAdapter();
+        const container = createPartscopeContainer(storage, unusedJira, entry.dataset);
+        const reg = await container.changeService.registerChange({
+          supplier: preset.supplier,
+          changeReference: preset.changeReference,
+          oldComponentId: preset.oldComponentId,
+          proposedComponentId: preset.proposedComponentId,
+          summary: preset.summary,
+        });
+        const analyzed = await container.assessmentService.analyzeChange(reg.id);
+        const expected =
+          preset.id === 'P204_CONNECTOR' ? entry.p204Count : preset.expectedFindingsCount;
+        expect(analyzed.assessment.findings, `${entry.label} / ${preset.id}`).toHaveLength(
+          expected
+        );
+      }
+    }
   });
 });
