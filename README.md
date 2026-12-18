@@ -35,7 +35,7 @@ PARTSCOPE runs inside Jira Cloud (`jira:globalPage` and `jira:projectPage`) usin
 - Does **not** automatically approve engineering substitutions or certify vehicle safety.
 - Does **not** grant write, approve, reject, or Jira-creation powers to Rovo AI.
 - Does **not** promote `POTENTIAL` or `UNKNOWN` paths to `CONFIRMED` without an explicit `CONFIRMED` dependency edge.
-- Does **not** connect to external PLM/ERP databases (`KI-07` in [`docs/KNOWN_ISSUES.md`](docs/KNOWN_ISSUES.md)); LIVE mode reads Jira REST API v3 only within Forge scopes (`read:jira-work`, `storage:app`, `write:jira-work`).
+- Does **not** connect to external PLM/ERP databases (`KI-05` in [`docs/KNOWN_ISSUES.md`](docs/KNOWN_ISSUES.md)); LIVE mode reads Jira REST API v3 only within Forge scopes (`read:jira-work`, `storage:app`, `write:jira-work`).
 
 ---
 
@@ -87,12 +87,12 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for deep technical boundaries
 
 > **Synthetic Data Disclosure:** Every component, harness, vehicle variant, specification, validation procedure, quality investigation, and evidence record in `data/fixtures/p204-change-dataset.json` is **100% synthetic demonstration data**.
 
-- **Dataset:** `partscope-p204-external-v1` (`v1.0.0`): `11` nodes on deployed Production `v2.0.0` and Development `v2.9.0` (`12` nodes including isolated `COMP-P-999B` on unreleased branch `1bb0ccf`), `9` dependencies, `7` catalog evidence records (`VALID`, `0` errors, `1` warning on `DEP-07` citing `EV-UNRESOLVED-701`).
+- **Dataset:** `partscope-p204-external-v1` (`v1.0.0`, [`data/fixtures/p204-change-dataset.json`](data/fixtures/p204-change-dataset.json)): `12` nodes (including isolated `COMP-P-999` and `COMP-P-999B`), `9` dependencies, `7` catalog evidence records (`VALID`, `0` errors, `1` warning on `DEP-07` citing `EV-UNRESOLVED-701`).
 - **Expected Assessment for `COMP-P-204 → COMP-P-204B`:**
   - **`9`** graph nodes (`COMP-P-204` root + **`8`** downstream findings), **`8`** traversed edges
   - Classifications: **`6 CONFIRMED`**, **`1 POTENTIAL`** (`VAR-FLEET-VAN` / `VAR-VAN-C2`), **`1 UNKNOWN`** (`QI-2026-07`)
   - Evidence provenance across findings: **`18`** finding-evidence links, **`4`** non-current evidence records (**`1 OUTDATED`** `EV-OLD-301`, **`2 MISSING`** `EV-MISSING-501` & synthesized `EV-UNRESOLVED-701`, **`1 CONFLICTING`** `EV-CONFLICT-401` conflicting with `EV-SPEC-201`)
-  - No-impact boundary case (`P-999 → P-999B`): **`0`** downstream findings *(available on branch `1bb0ccf` + standalone UI mock mode; `COMP-P-999B` is absent in deployed `v2.0.0` and `v2.9.0`, so judges on `v2.0.0`/`v2.9.0` should test `P-204 → P-204B` only)*.
+  - **No-impact boundary case (`P-999 → P-999B`):** **`0`** downstream findings — verified consistently across [`data/fixtures/p204-change-dataset.json`](data/fixtures/p204-change-dataset.json) (production runtime fallback), `SYNTHETIC_SEED_DATASET`, and `MOCK_DEPENDENCY_DATASET` *(frozen `v2.0.0` baseline `57fc8cf2` omitted `COMP-P-999B` prior to release-candidate reconciliation)*.
 
 ---
 
@@ -136,31 +136,37 @@ https://developer.atlassian.com/console/install/7b1ea5cb-2111-4071-9d7e-95794268
 
 ---
 
-## 7. Judge Quick-Start Instructions
+## 7. Quick-Start Guide (Release Candidate: `LIVE`, `DEMO`, and Rovo Cold Start)
 
-1. **Works immediately without pre-configured Jira projects:**
-   - Open Jira **Apps → PARTSCOPE** (`jira:globalPage`). Confirm **`MODE: FORGE`** and **`Dataset: 11 nodes (VALID)`** on deployed Production `v2.0.0` and Development `v2.9.0` *(unreleased branch `1bb0ccf` displays `12 nodes (VALID)`)*.
-   - Click **Register change** → **Fill P-204 → P-204B example** → **Register change** → **Run impact analysis**.
-   - Explore **Impact Explorer** (`8` findings, `6 CONFIRMED / 1 POTENTIAL / 1 UNKNOWN`) and **Evidence Matrix** (`18` links, `4` non-current gaps including `EV-UNRESOLVED-701`).
-   - Open **Decision Room** and click **Preview Rovo Context** (or **Investigate with Rovo** if Atlassian Rovo is enabled on your site).
-2. **Requires an existing destination Jira project (`Browse Projects` + `Create Issues`):**
-   - Before proposing remediation in **Decision Room**, enter a **valid project key from your own Jira site** (for example `ENG`, `KAN`, or `TEST`) into **Target Jira project key \*** (validated against Jira and editable before creation in `v2.9.0` / `main @ a9c6375`; note: deployed Production `v2.0.0` defaults visually to `PART`, so overwrite `PART` with your site's real key when testing `v2.0.0`).
-   - Click **Propose Remediation Tasks** → review tasks (`PENDING_APPROVAL`) → **Approve All Tasks** / **Approve Selected** → **Create Jira Tasks**.
+### Rovo Cold Start (Works Before Running Any UI Analysis)
+- Open **Ask Rovo → PARTSCOPE Change Analyst** on a Rovo-enabled Jira site and click any conversation starter (e.g., *"Summarize affected vehicle variants and specs for change EC-P204-P204B"* or *"What evidence gaps or conflicts exist for P-204?"*).
+- With an empty workspace store, PARTSCOPE computes the deterministic `DEMO` assessment in memory (`mode: DEMO`, clearly labeled `[computed on request, not saved]`, zero storage writes, zero Jira calls).
+- If Rovo is not enabled on a Jira site, open **Decision Room** and click **`Preview Rovo Context`** to inspect the exact read-only structured JSON context (`KI-04`).
 
-See [`docs/JUDGE_ACCEPTANCE.md`](docs/JUDGE_ACCEPTANCE.md) for the full 11-step clean-site acceptance procedure.
+### `LIVE Jira Project` Mode (Real Workspace Tickets & Issue Links)
+1. Open Jira **Apps → PARTSCOPE** (`jira:globalPage`) or a project sidebar → **PARTSCOPE** (`jira:projectPage`). Keep **`LIVE Jira Project`** selected (technical catalog/storage status sits inside the collapsible **`Diagnostics`** panel).
+2. Select an accessible project, click **`Scan Jira project`** (up to `500` issues default / `1,000` configurable, per-caller isolated cache), pick a detected part or Jira issue, and click **`Register change`** → **`Run impact analysis`**.
+3. Inspect **Impact Summary** (**Needs human review first**), `CONFIRMED` / `POTENTIAL` / `UNKNOWN` dependency edges, and clickable `/browse/KEY` evidence citations.
+
+### `DEMO (Seeded Data)` & Human-Gated Remediation
+1. Switch to **`DEMO (Seeded Data)`** to test **`Fill P-204 → P-204B example`** (`8` findings) or **`Fill P-999 → P-999B (no-impact) example`** (`0` findings) without creating Jira tickets first.
+2. In **Decision Room**, enter an existing destination Jira project key on your site (e.g., `ENG`, `KAN`, or `TEST` — pre-creation validation runs via `GET /rest/api/3/project/{key}`), click **`Propose Remediation Tasks`**, approve tasks via the confirmation modal (**0** issues created yet), and separately confirm **`Create Jira Tasks`**.
+
+See [`docs/JUDGE_ACCEPTANCE.md`](docs/JUDGE_ACCEPTANCE.md) for the full clean-site acceptance procedure.
 
 ---
 
 ## 8. Testing & Quality Snapshot
 
-Release state and verification separation across **deployed `v2.0.0` (`57fc8cf2`)**, **deployed `main @ a9c6375`**, and **release candidate branch `quality/codegeist-winner-readiness`**:
+Release state and verification separation across **deployed Production `v2.0.0` (`57fc8cf2`)**, **`main` (`a9c6375`)**, and **release candidate `quality/codegeist-winner-readiness` (`dev v2.12.0`)**:
 
 | Scope | Outcome | Details |
 |---|---|---|
-| **Branch (`quality/codegeist-winner-readiness`)** | PASS (Local) | Automated/mocked suite on Node.js `24.22.1`: `typecheck`, `typecheck:ui`, `lint`, `npm test` (**27 files · 150 passed · 0 failed · 0 skipped** — mocked Jira HTTP / `InMemoryStorageAdapter` / jsdom), and `npm run build` |
+| **Release Candidate (`quality/codegeist-winner-readiness`)** | PASS (Local) | Automated/mocked suite on Node.js `24.22.1`: `typecheck`, `typecheck:ui`, `lint`, `npm test -- --coverage` (**27 files · 152 passed · 0 failed · 0 skipped** — mocked Jira HTTP / `InMemoryStorageAdapter` / jsdom; **83.66% Stmts · 81.54% Branch · 86.98% Funcs · 83.66% Lines**), and `npm run build` |
+| **Forge Development (`v2.12.0`)** | **DEPLOYED** | Deployed from `quality/codegeist-winner-readiness` (`Runs on Atlassian` eligible; installed on `one-atlas-euxm.atlassian.net`); interactive browser acceptance currently `NOT TESTED` |
 | **GitHub `main` (`a9c6375` / PR `#4` `965cfb2` + PR `#5`)** | PASS (CI Run `#47`) | Baseline automated/mocked suite on Node.js `24.22.1`: `typecheck`, `typecheck:ui`, `lint`, `npm test -- --coverage` (**24 files · 133 passed · 0 failed · 0 skipped**), and `npm run build` |
 | **Local Forge Manifest Validation** | PASS | `forge lint -e development` (`@forge/cli@16.1.0`) — `No issues found.` (Forge runtime in [`manifest.yml`](manifest.yml) is `nodejs22.x`; `manifest.yml` untouched since `c76e71e`) |
-| **Forge Production (`2.0.0`)** | **`2.0.0` LIVE** | Signed release from protected baseline `57fc8cf2a6958b0ebcbe0af844935e16467e2119` (`11`-node seeded `DEMO` workflow; does **not** yet include `LIVE Jira Project` mode from `quality/codegeist-winner-readiness` unless promoted). *Merging code to GitHub never auto-deploys to Forge.* |
+| **Forge Production (`2.0.0`)** | **`2.0.0` LIVE** | Signed release from protected baseline `57fc8cf2a6958b0ebcbe0af844935e16467e2119` (`11`-node `DEMO` workflow; untouched until explicit promotion). *Merging code to GitHub never auto-deploys to Forge.* |
 
 See [`docs/RESULTS.md`](docs/RESULTS.md), [`docs/TESTING.md`](docs/TESTING.md), and [`docs/JUDGE_ACCEPTANCE.md`](docs/JUDGE_ACCEPTANCE.md) for full breakdowns and clean-site acceptance instructions.
 
@@ -186,7 +192,7 @@ All captures show genuine Atlassian Jira Cloud & Forge sessions:
 
 - **Live Jira Scan Scope & Part-Number Matching (`F-10`):** Live Jira scanning caps paginated reads at `500` issues by default (`1,000` configurable max) and compacts persisted assessments above `180 KiB` (with an explicit warning) to stay safely below Forge KVS's official `240 KiB` per-value limit while preserving full `summaryCounts` and top risk-ranked items. `DEFAULT_PART_NUMBER_REGEX` currently matches uppercase ASCII hyphenated/alphanumeric part codes (`[A-Z0-9-]`); non-ASCII Unicode characters or slash/underscore delimiters in unlinked issue text require explicit Jira `issuelinks` or manual regex configuration (`F-10` deferred). Heuristic `POTENTIAL` links always require human engineering verification.
 - **Rovo Payload Bounding & Cold-Start Scope:** Rovo actions are strictly bounded to `<= 250 KB` (top `40` risk-ranked items, reporting `truncated` and `totalAvailableCount`), safely below Forge's `5 MB` Rovo action payload ceiling. Canonical `DEMO` (`P-204 → P-204B`) queries work read-only on cold start without prior UI registration; scanning `LIVE` Jira projects must still be initiated inside PARTSCOPE first. *(Note: an earlier mocked 1,000-issue stress probe observed `3.77 MB` only because the test harness bypassed `JiraIntegrationService`'s default `500`-issue cap prior to introducing response bounding.)*
-- **No Direct External PLM/ERP Connector (`KI-07`):** Live data comes from Jira Cloud REST API v3; offline BOMs/PLM feeds are not directly integrated in this release.
+- **No Direct External PLM/ERP Connector (`KI-05`):** Live data comes from Jira Cloud REST API v3; offline BOMs/PLM feeds are not directly integrated in this release (`KI-07` in [`docs/KNOWN_ISSUES.md`](docs/KNOWN_ISSUES.md) covers concurrent Jira JQL indexing races on parallel task creation).
 - **Deployed Production (`v2.0.0`) vs. Release Candidate:** Production `v2.0.0` (`57fc8cf2`) serves the `11`-node synthetic `DEMO` workflow (`P-204 → P-204B`) and still pre-fills `PART` in Decision Room; `LIVE Jira Project` mode, caller-scoped caching, cold-start Rovo `DEMO` queries, KVS compaction, `escapeJqlString`, and the 4-step guided UI live on `quality/codegeist-winner-readiness` (and Development once deployed).
 
 All additional limitations, deferred post-hackathon items, and deployment notes are documented transparently in [`docs/KNOWN_ISSUES.md`](docs/KNOWN_ISSUES.md).
