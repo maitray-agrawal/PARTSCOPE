@@ -1,4 +1,5 @@
 import {
+  buildImpactSummaryReport,
   EvidenceService,
   ImpactEngine,
   ImpactTraversalLimitError,
@@ -11,9 +12,11 @@ import {
 import type {
   Assessment,
   AssessmentSummaryCounts,
+  DependencyDataset,
   Evidence,
   EvidenceStatus,
   ImpactFinding,
+  ImpactNode,
   ImpactNodeType,
   RelationshipClassification,
 } from '../../shared/types';
@@ -21,6 +24,7 @@ import { PartscopeError } from '../errors';
 import { AssessmentRepository } from '../repositories/AssessmentRepository';
 import { ChangeService } from './ChangeService';
 import { ComponentService } from './ComponentService';
+import { LiveProjectService } from './LiveProjectService';
 
 function computeSummaryCounts(
   findings: readonly ImpactFinding[],
@@ -66,7 +70,8 @@ export class AssessmentService {
     private readonly componentService: ComponentService,
     private readonly assessmentRepo: AssessmentRepository,
     private readonly impactEngine: ImpactEngine = new ImpactEngine(),
-    private readonly evidenceService: EvidenceService = new EvidenceService()
+    private readonly evidenceService: EvidenceService = new EvidenceService(),
+    private readonly liveProjectService?: LiveProjectService
   ) {}
 
   public async analyzeChange(changeId: string): Promise<{
@@ -74,15 +79,41 @@ export class AssessmentService {
     assessment: Assessment;
   }> {
     const change = await this.changeService.getChange(changeId);
-    const { dataset, oldComponent: rootComponent } =
-      await this.componentService.resolveChangeComponents(
+    const mode = change.mode === 'LIVE' ? 'LIVE' : 'DEMO';
+
+    let dataset: DependencyDataset;
+    let rootComponent: ImpactNode;
+    let sourceWarnings: string[] = [];
+
+    if (mode === 'LIVE') {
+      if (!this.liveProjectService || !change.projectKey) {
+        throw new PartscopeError(
+          'INTERNAL_ERROR',
+          'Live Jira project analysis requested without a configured projectKey or LiveProjectService.'
+        );
+      }
+      const prepared = await this.liveProjectService.prepareLiveAssessmentInput({
+        projectKey: change.projectKey,
+        oldComponentId: change.oldComponentId,
+        partNumberPattern: change.partNumberPattern,
+      });
+      dataset = prepared.dataset;
+      rootComponent = prepared.rootComponent;
+      sourceWarnings = prepared.warnings;
+    } else {
+      const resolved = await this.componentService.resolveChangeComponents(
         change.oldComponentId,
         change.proposedComponentId
       );
+      dataset = resolved.dataset;
+      rootComponent = resolved.oldComponent;
+    }
 
     let traversal: ReturnType<ImpactEngine['traverse']>;
     try {
-      traversal = this.impactEngine.traverse(dataset, rootComponent.id);
+      traversal = this.impactEngine.traverse(dataset, rootComponent.id, {
+        ...(change.maxDepth !== undefined ? { maxDepth: change.maxDepth } : {}),
+      });
     } catch (err) {
       if (err instanceof ImpactTraversalLimitError) {
         throw new PartscopeError('TRAVERSAL_LIMIT_EXCEEDED', err.message, {
@@ -104,20 +135,30 @@ export class AssessmentService {
       evaluated.findings,
       evaluated.evidence
     );
+    const impactSummary = buildImpactSummaryReport({
+      findings: evaluated.findings,
+      evidence: evaluated.evidence,
+      summaryCounts,
+      mode,
+      ...(change.projectKey ? { projectKey: change.projectKey } : {}),
+    });
 
     const existing = await this.assessmentRepo.findByChangeId(change.id);
     const combinedWarnings = [
-      ...new Set([...traversal.warnings, ...evaluated.warnings]),
+      ...new Set([...sourceWarnings, ...traversal.warnings, ...evaluated.warnings]),
     ].sort();
 
     const assessment: Assessment = {
       id: existing?.id ?? `ASM-${change.id}`,
       changeId: change.id,
+      mode,
+      ...(change.projectKey ? { projectKey: change.projectKey } : {}),
       rootComponentId: rootComponent.id,
       analyzedAt: new Date().toISOString(),
       findings: evaluated.findings,
       evidence: evaluated.evidence,
       summaryCounts,
+      impactSummary,
       approvalStatus: existing?.approvalStatus ?? 'PENDING',
       ...(existing?.approvedBy ? { approvedBy: existing.approvedBy } : {}),
       ...(existing?.approvedAt ? { approvedAt: existing.approvedAt } : {}),

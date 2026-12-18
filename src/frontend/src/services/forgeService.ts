@@ -40,6 +40,11 @@ async function safeInvoke<T>(
 export function createForgeService(): PartscopeService {
   return {
     getHealth: () => safeInvoke((api) => api.getHealth()),
+    listProjects: () => safeInvoke((api) => api.listProjects()),
+    scanLiveProject: (payload) =>
+      safeInvoke((api) => api.scanLiveProject(payload)),
+    registerLiveChange: (payload) =>
+      safeInvoke((api) => api.registerLiveChange(payload)),
     listChanges: () => safeInvoke((api) => api.listChanges()),
     registerChange: (payload) =>
       safeInvoke((api) => api.registerChange(payload)),

@@ -11,6 +11,8 @@ import type {
   ProposeRemediationRequest,
   RecordRemediationDecisionRequest,
   RegisterChangeRequest,
+  RegisterLiveChangeRequest,
+  ScanLiveProjectRequest,
   UpdateProposalProjectRequest,
 } from '../../shared/api';
 import { RovoIntegrationService } from '../../rovo/RovoIntegrationService';
@@ -25,11 +27,13 @@ import { AssessmentService } from '../services/AssessmentService';
 import { ChangeService } from '../services/ChangeService';
 import { ComponentService } from '../services/ComponentService';
 import type { JiraClient } from '../services/JiraIntegrationService';
+import { LiveProjectService } from '../services/LiveProjectService';
 import { RemediationService } from '../services/RemediationService';
 
 export interface PartscopeContainer {
   changeService: ChangeService;
   componentService: ComponentService;
+  liveProjectService: LiveProjectService;
   assessmentService: AssessmentService;
   remediationService: RemediationService;
   rovoService: RovoIntegrationService;
@@ -46,11 +50,19 @@ export function createPartscopeContainer(
   const remediationRepo = new RemediationRepository(storage);
 
   const componentService = new ComponentService(graphRepo);
-  const changeService = new ChangeService(changeRepo, componentService);
+  const liveProjectService = new LiveProjectService(storage, jiraClient);
+  const changeService = new ChangeService(
+    changeRepo,
+    componentService,
+    liveProjectService
+  );
   const assessmentService = new AssessmentService(
     changeService,
     componentService,
-    assessmentRepo
+    assessmentRepo,
+    undefined,
+    undefined,
+    liveProjectService
   );
   const remediationService = new RemediationService(
     changeService,
@@ -66,6 +78,7 @@ export function createPartscopeContainer(
   return {
     changeService,
     componentService,
+    liveProjectService,
     assessmentService,
     remediationService,
     rovoService,
@@ -74,6 +87,11 @@ export function createPartscopeContainer(
 
 export interface ResolverContext {
   accountId?: string;
+  extension?: {
+    project?: {
+      key?: string;
+    };
+  };
 }
 
 export interface ResolverRequest<TPayload> {
@@ -101,8 +119,57 @@ function getCallerAccountId(req: unknown): string {
   return typeof ctx?.accountId === 'string' ? ctx.accountId.trim() : '';
 }
 
+function getHostProjectKeyFromReq(req: unknown): string | null {
+  if (!req || typeof req !== 'object') return null;
+  const ctx = (req as { context?: ResolverContext }).context;
+  const rawKey = ctx?.extension?.project?.key;
+  if (typeof rawKey !== 'string') return null;
+  const upper = rawKey.trim().toUpperCase();
+  return /^[A-Z][A-Z0-9_]{0,19}$/.test(upper) ? upper : null;
+}
+
 export function createPartscopeHandlers(container: PartscopeContainer) {
   return {
+    [RESOLVER_OPERATIONS.LIST_PROJECTS]: async (
+      req: ResolverRequest<Record<string, never>>
+    ) => {
+      try {
+        const result = await container.liveProjectService.listAccessibleProjects(
+          getHostProjectKeyFromReq(req)
+        );
+        return okResponse(result);
+      } catch (err) {
+        return errorResponse(err);
+      }
+    },
+
+    [RESOLVER_OPERATIONS.SCAN_LIVE_PROJECT]: async (
+      req: ResolverRequest<ScanLiveProjectRequest>
+    ) => {
+      try {
+        const payload = requirePayloadObject(req) as unknown as ScanLiveProjectRequest;
+        const result = await container.liveProjectService.scanProject(payload);
+        return okResponse(result.response);
+      } catch (err) {
+        return errorResponse(err);
+      }
+    },
+
+    [RESOLVER_OPERATIONS.REGISTER_LIVE_CHANGE]: async (
+      req: ResolverRequest<RegisterLiveChangeRequest>
+    ) => {
+      try {
+        const payload = requirePayloadObject(req) as unknown as RegisterLiveChangeRequest;
+        const change = await container.changeService.registerLiveChange(
+          payload,
+          getCallerAccountId(req) || undefined
+        );
+        return okResponse({ change });
+      } catch (err) {
+        return errorResponse(err);
+      }
+    },
+
     [RESOLVER_OPERATIONS.GET_HEALTH]: async () => {
       try {
         const diagnostics =

@@ -105,6 +105,10 @@ function buildAdjacencyList(
   return adjacency;
 }
 
+export interface ImpactTraversalOptions {
+  maxDepth?: number;
+}
+
 /**
  * Deterministic adjacency-list impact traversal engine.
  *
@@ -117,14 +121,16 @@ function buildAdjacencyList(
 export class ImpactEngine {
   public traverse(
     dataset: DependencyDataset,
-    rootComponentIdOrCode: string
+    rootComponentIdOrCode: string,
+    options?: ImpactTraversalOptions
   ): ImpactTraversalResult {
-    return this.traverseWithMetrics(dataset, rootComponentIdOrCode).result;
+    return this.traverseWithMetrics(dataset, rootComponentIdOrCode, options).result;
   }
 
   public traverseWithMetrics(
     dataset: DependencyDataset,
-    rootComponentIdOrCode: string
+    rootComponentIdOrCode: string,
+    options?: ImpactTraversalOptions
   ): {
     result: ImpactTraversalResult;
     metrics: ImpactTraversalMetrics;
@@ -146,6 +152,11 @@ export class ImpactEngine {
         `Root component "${rootComponentIdOrCode}" was not found in the active dataset.`
       );
     }
+
+    const effectiveMaxDepth =
+      options?.maxDepth !== undefined && Number.isFinite(options.maxDepth)
+        ? Math.max(1, Math.floor(options.maxDepth))
+        : undefined;
 
     const adjacency = buildAdjacencyList(dataset.dependencies);
     const warnings = new Set<string>();
@@ -242,6 +253,15 @@ export class ImpactEngine {
             existing.bestEdgeIds = nextEdgeIds;
             existing.bestEdgeClassifications = nextEdgeClassifications;
           }
+        }
+
+        if (effectiveMaxDepth !== undefined && nextDepth >= effectiveMaxDepth) {
+          if ((adjacency.get(targetNode.id)?.length ?? 0) > 0) {
+            warnings.add(
+              `Traversal bounded at configured max depth ${effectiveMaxDepth}.`
+            );
+          }
+          continue;
         }
 
         if (queue.length >= MAX_TRAVERSAL_STATES) {

@@ -4,14 +4,18 @@ import type {
   AppHealthResponse,
   CreateRemediationRequest,
   CreateRemediationResponse,
+  ListProjectsResponse,
   ProposeRemediationRequest,
   RecordRemediationDecisionRequest,
   RegisterChangeRequest,
+  RegisterLiveChangeRequest,
   RovoContextInvestigation,
   RovoDependencyPathView,
   RovoEvidenceRecord,
   RovoFindingView,
   RovoRemediationSummary,
+  ScanLiveProjectRequest,
+  ScanLiveProjectResponse,
   UpdateProposalProjectRequest,
 } from '../../../shared/api';
 import {
@@ -564,6 +568,55 @@ export function createMockService(
   }
 
   return {
+    async listProjects(): Promise<ApiResponse<ListProjectsResponse>> {
+      await wait(delayMs);
+      if (faultMode === 'api_error') {
+        return fail('JIRA_API_ERROR', 'Simulated failure listing Jira projects.');
+      }
+      if (faultMode === 'permission_denied') {
+        return fail('PERMISSION_DENIED', 'Caller lacks permission to list Jira projects.');
+      }
+      return ok({
+        projects: [{ id: '10001', key: 'PSQA', name: 'PARTSCOPE QA Sandbox' }],
+        hostProjectKey: 'PSQA',
+      });
+    },
+
+    async scanLiveProject(
+      payload: ScanLiveProjectRequest
+    ): Promise<ApiResponse<ScanLiveProjectResponse>> {
+      await wait(delayMs);
+      if (faultMode === 'api_error') {
+        return fail('JIRA_API_ERROR', 'Simulated failure scanning live Jira project.');
+      }
+      if (faultMode === 'permission_denied') {
+        return fail('PERMISSION_DENIED', 'Caller lacks Browse Projects permission.');
+      }
+      const key = payload.projectKey?.trim().toUpperCase() || 'PSQA';
+      return ok({
+        project: { id: '10001', key, name: `${key} Project` },
+        scannedAt: new Date().toISOString(),
+        cacheHit: false,
+        issueCount: 0,
+        truncated: false,
+        nodeCount: 0,
+        dependencyCount: 0,
+        evidenceCount: 0,
+        candidates: [],
+        warnings: [
+          `Local mock adapter returned 0 Jira issues for "${key}". Use Forge mode inside Jira for real project issues or switch to DEMO mode.`,
+        ],
+      });
+    },
+
+    async registerLiveChange(payload: RegisterLiveChangeRequest) {
+      await wait(delayMs);
+      return fail(
+        'NOT_FOUND',
+        `Live Jira project scanning is only populated inside Jira Forge runtime (project "${payload.projectKey}").`
+      );
+    },
+
     async getHealth(): Promise<ApiResponse<AppHealthResponse>> {
       await wait(delayMs);
       if (faultMode === 'api_error') {

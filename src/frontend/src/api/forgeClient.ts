@@ -14,13 +14,17 @@ import type {
   GetEvidenceResponse,
   InvestigateChangeRequest,
   ListChangesResponse,
+  ListProjectsResponse,
   ProposeRemediationRequest,
   ProposeRemediationResponse,
   RecordRemediationDecisionRequest,
   RecordRemediationDecisionResponse,
   RegisterChangeRequest,
   RegisterChangeResponse,
+  RegisterLiveChangeRequest,
   RovoContextInvestigation,
+  ScanLiveProjectRequest,
+  ScanLiveProjectResponse,
   UpdateProposalProjectRequest,
   UpdateProposalProjectResponse,
 } from '../../../shared/api';
@@ -56,6 +60,21 @@ export const partscopeApi = {
     callResolver<Record<string, never>, AppHealthResponse>(
       RESOLVER_OPERATIONS.GET_HEALTH,
       {}
+    ),
+  listProjects: () =>
+    callResolver<Record<string, never>, ListProjectsResponse>(
+      RESOLVER_OPERATIONS.LIST_PROJECTS,
+      {}
+    ),
+  scanLiveProject: (payload: ScanLiveProjectRequest) =>
+    callResolver<ScanLiveProjectRequest, ScanLiveProjectResponse>(
+      RESOLVER_OPERATIONS.SCAN_LIVE_PROJECT,
+      payload
+    ),
+  registerLiveChange: (payload: RegisterLiveChangeRequest) =>
+    callResolver<RegisterLiveChangeRequest, RegisterChangeResponse>(
+      RESOLVER_OPERATIONS.REGISTER_LIVE_CHANGE,
+      payload
     ),
   registerChange: (payload: RegisterChangeRequest) =>
     callResolver<RegisterChangeRequest, RegisterChangeResponse>(

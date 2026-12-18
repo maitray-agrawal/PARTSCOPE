@@ -76,8 +76,17 @@ export const EVIDENCE_SEVERITY_RANK: Record<EvidenceStatus, number> = {
   CONFLICTING: 3,
 };
 
+export const DEFAULT_PART_NUMBER_REGEX =
+  '\\b(?:[A-Z]{1,6}-\\d{2,6}(?:-[A-Z0-9]{1,8})?|[A-Z]{2,}\\d{3,}(?:-[A-Z0-9]{1,8})?)\\b';
+
+export const DEFAULT_LIVE_MAX_DEPTH = 4;
+export const DEFAULT_LIVE_MAX_ISSUES = 500;
+
 export const RESOLVER_OPERATIONS = {
   GET_HEALTH: 'getHealth',
+  LIST_PROJECTS: 'listProjects',
+  SCAN_LIVE_PROJECT: 'scanLiveProject',
+  REGISTER_LIVE_CHANGE: 'registerLiveChange',
   REGISTER_CHANGE: 'registerChange',
   GET_CHANGE: 'getChange',
   LIST_CHANGES: 'listChanges',

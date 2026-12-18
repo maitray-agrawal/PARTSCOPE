@@ -27,6 +27,7 @@ function toRovoEvidenceRecord(ev: Evidence): RovoEvidenceRecord {
     status: ev.status,
     reviewDate: ev.reviewDate,
     summary: ev.summary,
+    ...(ev.url ? { url: ev.url } : {}),
     ...(ev.conflictingWithIds && ev.conflictingWithIds.length > 0
       ? { conflictingWithIds: ev.conflictingWithIds }
       : {}),
@@ -216,8 +217,13 @@ export class RovoIntegrationService {
       })
     );
 
+    const modeLabel =
+      assessment.mode === 'LIVE'
+        ? `[LIVE Jira project ${assessment.projectKey ?? 'UNKNOWN'}]`
+        : '[DEMO seeded dataset]';
+
     const summary = [
-      `Change ${assessment.changeId}: ${assessment.summaryCounts.totalFindings} affected downstream record(s)`,
+      `${modeLabel} Change ${assessment.changeId}: ${assessment.summaryCounts.totalFindings} affected downstream record(s)`,
       `(${affectedVehicleVariants.length} vehicle variant(s), ${affectedComponents.length} component(s),`,
       `${relevantProceduresAndSpecs.length} spec/validation procedure(s), ${qualityInvestigations.length} quality investigation(s));`,
       `classifications: ${byClassification.CONFIRMED} CONFIRMED, ${byClassification.POTENTIAL} POTENTIAL, ${byClassification.UNKNOWN} UNKNOWN;`,
@@ -231,6 +237,8 @@ export class RovoIntegrationService {
       statusMessage:
         'Rovo agent and read-only GET actions are configured in manifest.yml. Rovo availability is checked by the Jira runtime (rovo.isEnabled()) and depends on tenant entitlement.',
       changeId: assessment.changeId,
+      mode: assessment.mode ?? 'DEMO',
+      ...(assessment.projectKey ? { projectKey: assessment.projectKey } : {}),
       summary,
       confirmedFindingsCount: byClassification.CONFIRMED,
       potentialFindingsCount: byClassification.POTENTIAL,

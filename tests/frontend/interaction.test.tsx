@@ -63,6 +63,11 @@ function createBackendBackedService(options?: {
 
   const service: PartscopeService = {
     getHealth: () => handlers[RESOLVER_OPERATIONS.GET_HEALTH](),
+    listProjects: () => handlers[RESOLVER_OPERATIONS.LIST_PROJECTS]({ payload: {}, context: ctx }),
+    scanLiveProject: (payload) =>
+      handlers[RESOLVER_OPERATIONS.SCAN_LIVE_PROJECT]({ payload, context: ctx }),
+    registerLiveChange: (payload) =>
+      handlers[RESOLVER_OPERATIONS.REGISTER_LIVE_CHANGE]({ payload, context: ctx }),
     listChanges: () => handlers[RESOLVER_OPERATIONS.LIST_CHANGES](),
     registerChange: (payload) =>
       handlers[RESOLVER_OPERATIONS.REGISTER_CHANGE]({ payload, context: ctx }),

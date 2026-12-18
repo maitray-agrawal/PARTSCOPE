@@ -1,4 +1,5 @@
 import type {
+  AnalysisDataMode,
   Assessment,
   EngineeringChange,
   Evidence,
@@ -32,6 +33,60 @@ export interface ApiResponse<T> {
   error?: ApiError;
 }
 
+export interface LiveJiraProjectSummary {
+  id: string;
+  key: string;
+  name: string;
+}
+
+export interface ListProjectsResponse {
+  projects: LiveJiraProjectSummary[];
+  hostProjectKey?: string | null;
+}
+
+export interface LivePartCandidate {
+  id: string;
+  code: string;
+  name: string;
+  sourceKind: 'JIRA_ISSUE' | 'JIRA_COMPONENT' | 'PART_TOKEN';
+  issueKey?: string;
+  issueUrl?: string | null;
+  linkedIssueCount: number;
+  updatedAt?: string;
+}
+
+export interface ScanLiveProjectRequest {
+  projectKey: string;
+  forceRefresh?: boolean;
+  maxIssues?: number;
+  partNumberPattern?: string;
+}
+
+export interface ScanLiveProjectResponse {
+  project: LiveJiraProjectSummary;
+  scannedAt: string;
+  cacheHit: boolean;
+  issueCount: number;
+  truncated: boolean;
+  nodeCount: number;
+  dependencyCount: number;
+  evidenceCount: number;
+  candidates: LivePartCandidate[];
+  warnings: string[];
+}
+
+export interface RegisterLiveChangeRequest {
+  projectKey: string;
+  changeReference: string;
+  supplier: string;
+  oldComponentId: string;
+  proposedComponentId: string;
+  summary: string;
+  maxDepth?: number;
+  partNumberPattern?: string;
+  forceRefresh?: boolean;
+}
+
 export interface RegisterChangeRequest {
   changeReference: string;
   supplier: string;
@@ -39,6 +94,7 @@ export interface RegisterChangeRequest {
   proposedComponentId: string;
   summary: string;
   projectKey?: string;
+  mode?: AnalysisDataMode;
 }
 
 export interface RegisterChangeResponse {
@@ -164,6 +220,7 @@ export interface RovoEvidenceRecord {
   status: string;
   reviewDate: string | null;
   summary: string;
+  url?: string | null;
   conflictingWithIds?: string[];
 }
 
@@ -201,6 +258,8 @@ export interface RovoContextInvestigation {
   runtimeAvailabilityMode: 'JIRA_RUNTIME_BRIDGE';
   statusMessage: string;
   changeId: string;
+  mode?: AnalysisDataMode;
+  projectKey?: string;
   summary: string;
   confirmedFindingsCount: number;
   potentialFindingsCount: number;

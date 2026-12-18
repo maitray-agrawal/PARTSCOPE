@@ -1,4 +1,5 @@
 import api, { route } from '@forge/api';
+import type { JiraIssueLinkRecord, JiraIssueRecord } from '../../engine/LiveJiraGraphBuilder';
 import { PartscopeError } from '../errors';
 
 export interface CreateJiraIssueInput {
@@ -31,15 +32,32 @@ export interface JiraProjectSummary {
   name: string;
 }
 
+export interface JiraProjectIssuesFetchResult {
+  issues: JiraIssueRecord[];
+  truncated: boolean;
+  warnings: string[];
+  pagesFetched: number;
+}
+
 export interface JiraClient {
   createIssue(input: CreateJiraIssueInput): Promise<CreatedJiraIssue>;
   findIssuesByLabel(projectKey: string, label: string): Promise<JiraIssueMatch[]>;
   verifyProject?(projectKey: string): Promise<JiraProjectSummary>;
+  listProjects?(maxProjects?: number): Promise<JiraProjectSummary[]>;
+  fetchProjectIssuesPaginated?(
+    projectKey: string,
+    options?: { maxIssues?: number }
+  ): Promise<JiraProjectIssuesFetchResult>;
 }
+
+export type JiraResponseHeaders =
+  | { get(name: string): string | null }
+  | Record<string, string | undefined>;
 
 export interface JiraHttpResponse {
   ok: boolean;
   status: number;
+  headers?: JiraResponseHeaders;
   text(): Promise<string>;
   json(): Promise<unknown>;
 }
@@ -53,6 +71,12 @@ export type JiraRequestExecutor = (
   }
 ) => Promise<JiraHttpResponse>;
 
+export interface JiraIntegrationOptions {
+  delayFn?: (ms: number) => Promise<void>;
+  maxRetries?: number;
+  baseRetryDelayMs?: number;
+}
+
 const PROJECT_KEY_REGEX = /^[A-Z][A-Z0-9_]{0,19}$/;
 const CORRELATION_LABEL_REGEX = /^[a-z0-9][a-z0-9_-]{0,254}$/;
 const ALLOWED_ISSUE_TYPES = new Set(['Task', 'Bug', 'Story']);
@@ -60,6 +84,13 @@ const MAX_SUMMARY_LENGTH = 255;
 const MAX_DESCRIPTION_LENGTH = 30000;
 const MAX_ERROR_SNIPPET_LENGTH = 500;
 const SEARCH_MAX_RESULTS = 10;
+const LIVE_ISSUE_PAGE_SIZE = 100;
+const DEFAULT_MAX_LIVE_ISSUES = 500;
+const MAX_ALLOWED_LIVE_ISSUES = 1000;
+const DEFAULT_MAX_PROJECTS = 100;
+const DEFAULT_MAX_RETRIES = 3;
+const DEFAULT_BASE_RETRY_DELAY_MS = 250;
+const MAX_RETRY_WAIT_MS = 5000;
 
 export function formatJiraLabel(raw: string): string {
   return raw
@@ -137,16 +168,151 @@ function validateCorrelationLabel(rawLabel: unknown): string {
   return trimmed;
 }
 
+function readHeader(response: JiraHttpResponse, name: string): string | null {
+  const headers = response.headers;
+  if (!headers) return null;
+  if (typeof (headers as { get?: unknown }).get === 'function') {
+    const getter = (headers as { get: (n: string) => string | null }).get.bind(headers);
+    const val =
+      getter(name) ?? getter(name.toLowerCase()) ?? getter(name.toUpperCase());
+    return typeof val === 'string' ? val : null;
+  }
+  const lower = name.toLowerCase();
+  for (const [k, v] of Object.entries(headers as Record<string, string | undefined>)) {
+    if (k.toLowerCase() === lower && typeof v === 'string') {
+      return v;
+    }
+  }
+  return null;
+}
+
+function parseRetryDelayMs(
+  response: JiraHttpResponse,
+  attempt: number,
+  baseDelayMs: number
+): number {
+  const rawRetryAfter = readHeader(response, 'Retry-After');
+  if (rawRetryAfter) {
+    const trimmed = rawRetryAfter.trim();
+    const numericSeconds = Number(trimmed);
+    if (Number.isFinite(numericSeconds) && numericSeconds >= 0) {
+      return Math.min(MAX_RETRY_WAIT_MS, Math.max(10, Math.round(numericSeconds * 1000)));
+    }
+    const targetMs = Date.parse(trimmed);
+    if (Number.isFinite(targetMs)) {
+      return Math.min(MAX_RETRY_WAIT_MS, Math.max(10, targetMs - Date.now()));
+    }
+  }
+  return Math.min(MAX_RETRY_WAIT_MS, baseDelayMs * Math.pow(2, attempt));
+}
+
+function extractAdfText(node: unknown, depth = 0): string {
+  if (depth > 20 || node === null || node === undefined) return '';
+  if (typeof node === 'string') return node;
+  if (Array.isArray(node)) {
+    return node.map((item) => extractAdfText(item, depth + 1)).filter(Boolean).join(' ');
+  }
+  if (typeof node === 'object') {
+    const obj = node as { text?: unknown; content?: unknown };
+    const parts: string[] = [];
+    if (typeof obj.text === 'string' && obj.text.trim()) {
+      parts.push(obj.text.trim());
+    }
+    if (Array.isArray(obj.content)) {
+      const inner = extractAdfText(obj.content, depth + 1);
+      if (inner) parts.push(inner);
+    }
+    return parts.join(' ').replace(/\s+/g, ' ').trim();
+  }
+  return '';
+}
+
+function extractNamedList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const names: string[] = [];
+  for (const item of raw) {
+    if (typeof item === 'string' && item.trim()) {
+      names.push(item.trim());
+    } else if (item && typeof item === 'object' && !Array.isArray(item)) {
+      const name = (item as { name?: unknown }).name;
+      if (typeof name === 'string' && name.trim()) {
+        names.push(name.trim());
+      }
+    }
+  }
+  return [...new Set(names)];
+}
+
 /**
  * Production Jira integration using @forge/api `api.asUser().requestJira()`.
  */
 export class JiraIntegrationService implements JiraClient {
   private readonly executeRequest: JiraRequestExecutor;
+  private readonly delayFn: (ms: number) => Promise<void>;
+  private readonly maxRetries: number;
+  private readonly baseRetryDelayMs: number;
 
-  constructor(executor?: JiraRequestExecutor) {
+  constructor(
+    executor?: JiraRequestExecutor,
+    options?: JiraIntegrationOptions
+  ) {
     this.executeRequest =
       executor ??
       ((path, init) => api.asUser().requestJira(path, init));
+    this.delayFn =
+      options?.delayFn ??
+      ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)));
+    this.maxRetries = options?.maxRetries ?? DEFAULT_MAX_RETRIES;
+    this.baseRetryDelayMs =
+      options?.baseRetryDelayMs ?? DEFAULT_BASE_RETRY_DELAY_MS;
+  }
+
+  private async requestWithRetry(
+    path: ReturnType<typeof route>,
+    init: {
+      method: 'GET' | 'POST';
+      headers: Record<string, string>;
+      body?: string;
+    },
+    operationLabel: string
+  ): Promise<JiraHttpResponse> {
+    let lastError: unknown;
+    for (let attempt = 0; attempt <= this.maxRetries; attempt += 1) {
+      let response: JiraHttpResponse;
+      try {
+        response = await this.executeRequest(path, init);
+      } catch (err) {
+        lastError = err;
+        if (attempt < this.maxRetries) {
+          await this.delayFn(this.baseRetryDelayMs * Math.pow(2, attempt));
+          continue;
+        }
+        throw new PartscopeError(
+          'JIRA_API_ERROR',
+          `Network or runtime failure ${operationLabel}.`,
+          { cause: lastError instanceof Error ? lastError.message : String(lastError) }
+        );
+      }
+
+      const retryable =
+        response.status === 429 ||
+        response.status === 502 ||
+        response.status === 503 ||
+        response.status === 504;
+
+      if (retryable && attempt < this.maxRetries) {
+        const waitMs = parseRetryDelayMs(response, attempt, this.baseRetryDelayMs);
+        await this.delayFn(waitMs);
+        continue;
+      }
+
+      return response;
+    }
+
+    throw new PartscopeError(
+      'JIRA_API_ERROR',
+      `Exhausted Jira retries ${operationLabel}.`
+    );
   }
 
   public async createIssue(
@@ -525,5 +691,450 @@ export class JiraIntegrationService implements JiraClient {
     }
 
     return { id, key, name };
+  }
+
+  /**
+   * Lists accessible Jira projects via GET /rest/api/3/project/search
+   * (`read:jira-work` scope), with pagination and 429 backoff.
+   */
+  public async listProjects(
+    maxProjects: number = DEFAULT_MAX_PROJECTS
+  ): Promise<JiraProjectSummary[]> {
+    const cap = Math.max(1, Math.min(200, Math.floor(maxProjects)));
+    const projects: JiraProjectSummary[] = [];
+    const seenKeys = new Set<string>();
+    let startAt = 0;
+
+    while (projects.length < cap) {
+      const pageLimit = Math.min(50, cap - projects.length);
+      const response = await this.requestWithRetry(
+        route`/rest/api/3/project/search?maxResults=${pageLimit}&startAt=${startAt}&orderBy=name`,
+        {
+          method: 'GET',
+          headers: { Accept: 'application/json' },
+        },
+        'listing accessible Jira projects'
+      );
+
+      if (!response.ok) {
+        let bodySnippet = '';
+        try {
+          bodySnippet = sanitizeResponseSnippet(await response.text());
+        } catch {
+          bodySnippet = '';
+        }
+        if (response.status === 401 || response.status === 403) {
+          throw new PartscopeError(
+            'PERMISSION_DENIED',
+            `Jira rejected project listing with HTTP ${response.status}. Verify Browse Projects permission and read:jira-work scope.`,
+            {
+              status: response.status,
+              ...(bodySnippet ? { responseSnippet: bodySnippet } : {}),
+            }
+          );
+        }
+        throw new PartscopeError(
+          'JIRA_API_ERROR',
+          `Jira project search failed with HTTP ${response.status}.`,
+          {
+            status: response.status,
+            ...(bodySnippet ? { responseSnippet: bodySnippet } : {}),
+          }
+        );
+      }
+
+      let parsed: unknown;
+      try {
+        parsed = await response.json();
+      } catch {
+        throw new PartscopeError(
+          'JIRA_API_ERROR',
+          'Jira project search returned a non-JSON or malformed response body.'
+        );
+      }
+
+      if (!parsed || typeof parsed !== 'object' || !Array.isArray((parsed as { values?: unknown }).values)) {
+        throw new PartscopeError(
+          'JIRA_API_ERROR',
+          'Jira project search returned a malformed payload without a values array.'
+        );
+      }
+
+      const pageObj = parsed as { values: unknown[]; isLast?: unknown; total?: unknown };
+      for (const rawProj of pageObj.values) {
+        if (!rawProj || typeof rawProj !== 'object' || Array.isArray(rawProj)) continue;
+        const proj = rawProj as { id?: unknown; key?: unknown; name?: unknown };
+        const id = typeof proj.id === 'string' ? proj.id.trim() : String(proj.id ?? '');
+        const key = typeof proj.key === 'string' ? proj.key.trim().toUpperCase() : '';
+        const name = typeof proj.name === 'string' && proj.name.trim() ? proj.name.trim() : key;
+        if (!id || !key || !PROJECT_KEY_REGEX.test(key) || seenKeys.has(key)) continue;
+        seenKeys.add(key);
+        projects.push({ id, key, name });
+      }
+
+      const isLast =
+        pageObj.isLast === true ||
+        (pageObj.isLast !== false && pageObj.values.length < pageLimit);
+      if (isLast || pageObj.values.length === 0) break;
+      startAt += pageObj.values.length;
+    }
+
+    return projects;
+  }
+
+  /**
+   * Fetches Jira issues for a project via cursor-paginated POST /rest/api/3/search/jql
+   * with HTTP 429 Retry-After / 5xx backoff and defensive field normalization.
+   */
+  public async fetchProjectIssuesPaginated(
+    projectKey: string,
+    options?: { maxIssues?: number }
+  ): Promise<JiraProjectIssuesFetchResult> {
+    const validatedProjectKey = validateProjectKey(projectKey);
+    const maxIssues = Math.max(
+      1,
+      Math.min(
+        MAX_ALLOWED_LIVE_ISSUES,
+        Math.floor(options?.maxIssues ?? DEFAULT_MAX_LIVE_ISSUES)
+      )
+    );
+
+    const issues: JiraIssueRecord[] = [];
+    const seenKeys = new Set<string>();
+    const warnings: string[] = [];
+    let nextPageToken: string | undefined;
+    let pagesFetched = 0;
+    let truncated = false;
+
+    while (issues.length < maxIssues) {
+      const remaining = maxIssues - issues.length;
+      const pageMaxResults = Math.min(LIVE_ISSUE_PAGE_SIZE, remaining);
+
+      const payload: Record<string, unknown> = {
+        jql: `project = "${validatedProjectKey}" ORDER BY updated DESC`,
+        maxResults: pageMaxResults,
+        fields: [
+          'summary',
+          'description',
+          'issuetype',
+          'status',
+          'priority',
+          'components',
+          'labels',
+          'fixVersions',
+          'updated',
+          'issuelinks',
+          'project',
+        ],
+        ...(nextPageToken ? { nextPageToken } : {}),
+      };
+
+      const response = await this.requestWithRetry(
+        route`/rest/api/3/search/jql`,
+        {
+          method: 'POST',
+          headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(payload),
+        },
+        `fetching issues for Jira project "${validatedProjectKey}"`
+      );
+
+      if (!response.ok) {
+        let bodySnippet = '';
+        try {
+          bodySnippet = sanitizeResponseSnippet(await response.text());
+        } catch {
+          bodySnippet = '';
+        }
+
+        if (response.status === 401 || response.status === 403) {
+          throw new PartscopeError(
+            'PERMISSION_DENIED',
+            `Jira rejected issue scan for "${validatedProjectKey}" with HTTP ${response.status}. Verify Browse Projects permission and read:jira-work scope.`,
+            {
+              status: response.status,
+              projectKey: validatedProjectKey,
+              ...(bodySnippet ? { responseSnippet: bodySnippet } : {}),
+            }
+          );
+        }
+
+        if (response.status === 404) {
+          throw new PartscopeError(
+            'NOT_FOUND',
+            `Jira project "${validatedProjectKey}" was not found or is not accessible.`,
+            {
+              status: response.status,
+              projectKey: validatedProjectKey,
+              ...(bodySnippet ? { responseSnippet: bodySnippet } : {}),
+            }
+          );
+        }
+
+        throw new PartscopeError(
+          'JIRA_API_ERROR',
+          `Jira issue scan for "${validatedProjectKey}" failed with HTTP ${response.status}.`,
+          {
+            status: response.status,
+            projectKey: validatedProjectKey,
+            ...(bodySnippet ? { responseSnippet: bodySnippet } : {}),
+          }
+        );
+      }
+
+      let parsed: unknown;
+      try {
+        parsed = await response.json();
+      } catch {
+        throw new PartscopeError(
+          'JIRA_API_ERROR',
+          'Jira issue search returned a non-JSON or malformed response body.'
+        );
+      }
+
+      if (
+        !parsed ||
+        typeof parsed !== 'object' ||
+        !Array.isArray((parsed as { issues?: unknown }).issues)
+      ) {
+        throw new PartscopeError(
+          'JIRA_API_ERROR',
+          'Jira issue search returned a malformed payload without an issues array.'
+        );
+      }
+
+      pagesFetched += 1;
+      const pageBody = parsed as {
+        issues: unknown[];
+        nextPageToken?: unknown;
+        isLast?: unknown;
+      };
+
+      for (const rawIssue of pageBody.issues) {
+        if (issues.length >= maxIssues) {
+          truncated = true;
+          warnings.push(
+            `Project scan reached the configured ${maxIssues}-issue cap; additional Jira issues in "${validatedProjectKey}" were not fetched.`
+          );
+          break;
+        }
+        if (!rawIssue || typeof rawIssue !== 'object' || Array.isArray(rawIssue)) {
+          warnings.push('Skipped malformed Jira issue entry in search response.');
+          continue;
+        }
+        const entry = rawIssue as {
+          id?: unknown;
+          key?: unknown;
+          self?: unknown;
+          fields?: unknown;
+        };
+
+        const key = typeof entry.key === 'string' ? entry.key.trim().toUpperCase() : '';
+        const id =
+          typeof entry.id === 'string' && entry.id.trim()
+            ? entry.id.trim()
+            : key;
+
+        if (!key) {
+          warnings.push('Skipped Jira issue entry missing issue key.');
+          continue;
+        }
+        if (seenKeys.has(key)) continue;
+        seenKeys.add(key);
+
+        const fields =
+          entry.fields && typeof entry.fields === 'object' && !Array.isArray(entry.fields)
+            ? (entry.fields as Record<string, unknown>)
+            : {};
+
+        const summary =
+          typeof fields.summary === 'string' && fields.summary.trim()
+            ? fields.summary.trim()
+            : key;
+
+        const descriptionText =
+          typeof fields.description === 'string'
+            ? fields.description.trim()
+            : extractAdfText(fields.description);
+
+        const issueTypeObj =
+          fields.issuetype && typeof fields.issuetype === 'object' && !Array.isArray(fields.issuetype)
+            ? (fields.issuetype as { name?: unknown })
+            : {};
+        const issueType =
+          typeof issueTypeObj.name === 'string' && issueTypeObj.name.trim()
+            ? issueTypeObj.name.trim()
+            : 'Task';
+
+        const statusObj =
+          fields.status && typeof fields.status === 'object' && !Array.isArray(fields.status)
+            ? (fields.status as {
+                name?: unknown;
+                statusCategory?: { key?: unknown } | null;
+              })
+            : {};
+        const status =
+          typeof statusObj.name === 'string' && statusObj.name.trim()
+            ? statusObj.name.trim()
+            : 'Unknown';
+        const statusCategory =
+          statusObj.statusCategory &&
+          typeof statusObj.statusCategory === 'object' &&
+          typeof statusObj.statusCategory.key === 'string'
+            ? statusObj.statusCategory.key.trim()
+            : 'undefined';
+
+        const priorityObj =
+          fields.priority && typeof fields.priority === 'object' && !Array.isArray(fields.priority)
+            ? (fields.priority as { name?: unknown })
+            : {};
+        const priority =
+          typeof priorityObj.name === 'string' && priorityObj.name.trim()
+            ? priorityObj.name.trim()
+            : undefined;
+
+        const components = extractNamedList(fields.components);
+        const labels = extractNamedList(fields.labels);
+        const fixVersions = extractNamedList(fields.fixVersions);
+        const updated =
+          typeof fields.updated === 'string' && Number.isFinite(Date.parse(fields.updated))
+            ? new Date(Date.parse(fields.updated)).toISOString()
+            : null;
+        const url = deriveBrowseUrl(entry.self, key);
+
+        const links: JiraIssueLinkRecord[] = [];
+        if (Array.isArray(fields.issuelinks)) {
+          for (const rawLink of fields.issuelinks) {
+            if (!rawLink || typeof rawLink !== 'object' || Array.isArray(rawLink)) {
+              warnings.push(`Skipped malformed issuelink entry on ${key}.`);
+              continue;
+            }
+            const linkObj = rawLink as {
+              id?: unknown;
+              type?: { name?: unknown; inward?: unknown; outward?: unknown };
+              outwardIssue?: {
+                key?: unknown;
+                self?: unknown;
+                fields?: {
+                  summary?: unknown;
+                  status?: { name?: unknown; statusCategory?: { key?: unknown } };
+                };
+              };
+              inwardIssue?: {
+                key?: unknown;
+                self?: unknown;
+                fields?: {
+                  summary?: unknown;
+                  status?: { name?: unknown; statusCategory?: { key?: unknown } };
+                };
+              };
+            };
+
+            const typeName =
+              typeof linkObj.type?.name === 'string' && linkObj.type.name.trim()
+                ? linkObj.type.name.trim()
+                : 'Relates';
+
+            const pushTarget = (
+              direction: 'outward' | 'inward',
+              target: typeof linkObj.outwardIssue,
+              linkLabel: string
+            ) => {
+              if (!target || typeof target.key !== 'string' || !target.key.trim()) {
+                return;
+              }
+              const targetKey = target.key.trim().toUpperCase();
+              links.push({
+                id: typeof linkObj.id === 'string' ? linkObj.id : undefined,
+                typeName,
+                direction,
+                linkLabel,
+                targetKey,
+                targetSummary:
+                  typeof target.fields?.summary === 'string'
+                    ? target.fields.summary.trim()
+                    : undefined,
+                targetStatus:
+                  typeof target.fields?.status?.name === 'string'
+                    ? target.fields.status.name.trim()
+                    : undefined,
+                targetStatusCategory:
+                  typeof target.fields?.status?.statusCategory?.key === 'string'
+                    ? target.fields.status.statusCategory.key.trim()
+                    : undefined,
+                targetUrl: deriveBrowseUrl(target.self, targetKey),
+              });
+            };
+
+            if (linkObj.outwardIssue) {
+              pushTarget(
+                'outward',
+                linkObj.outwardIssue,
+                typeof linkObj.type?.outward === 'string'
+                  ? linkObj.type.outward
+                  : typeName
+              );
+            }
+            if (linkObj.inwardIssue) {
+              pushTarget(
+                'inward',
+                linkObj.inwardIssue,
+                typeof linkObj.type?.inward === 'string'
+                  ? linkObj.type.inward
+                  : typeName
+              );
+            }
+          }
+        } else if (fields.issuelinks !== undefined && fields.issuelinks !== null) {
+          warnings.push(`Ignored non-array fields.issuelinks on ${key}.`);
+        }
+
+        issues.push({
+          id,
+          key,
+          summary,
+          descriptionText,
+          issueType,
+          status,
+          statusCategory,
+          ...(priority ? { priority } : {}),
+          components,
+          labels,
+          fixVersions,
+          updated,
+          url,
+          links,
+        });
+      }
+
+      const rawToken =
+        typeof pageBody.nextPageToken === 'string' && pageBody.nextPageToken.trim()
+          ? pageBody.nextPageToken.trim()
+          : undefined;
+      const isLast = pageBody.isLast === true || !rawToken;
+
+      if (!isLast && issues.length >= maxIssues) {
+        truncated = true;
+        warnings.push(
+          `Project scan reached the configured ${maxIssues}-issue cap; additional Jira issues in "${validatedProjectKey}" were not fetched.`
+        );
+        break;
+      }
+
+      if (isLast || pageBody.issues.length === 0) {
+        break;
+      }
+      nextPageToken = rawToken;
+    }
+
+    return {
+      issues,
+      truncated,
+      warnings: [...new Set(warnings)],
+      pagesFetched,
+    };
   }
 }

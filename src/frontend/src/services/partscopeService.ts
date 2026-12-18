@@ -13,13 +13,17 @@ import type {
   GetEvidenceResponse,
   InvestigateChangeRequest,
   ListChangesResponse,
+  ListProjectsResponse,
   ProposeRemediationRequest,
   ProposeRemediationResponse,
   RecordRemediationDecisionRequest,
   RecordRemediationDecisionResponse,
   RegisterChangeRequest,
   RegisterChangeResponse,
+  RegisterLiveChangeRequest,
   RovoContextInvestigation,
+  ScanLiveProjectRequest,
+  ScanLiveProjectResponse,
   UpdateProposalProjectRequest,
   UpdateProposalProjectResponse,
 } from '../../../shared/api';
@@ -45,6 +49,13 @@ export interface MockServiceOptions {
  */
 export interface PartscopeService {
   getHealth(): Promise<ApiResponse<AppHealthResponse>>;
+  listProjects(): Promise<ApiResponse<ListProjectsResponse>>;
+  scanLiveProject(
+    payload: ScanLiveProjectRequest
+  ): Promise<ApiResponse<ScanLiveProjectResponse>>;
+  registerLiveChange(
+    payload: RegisterLiveChangeRequest
+  ): Promise<ApiResponse<RegisterChangeResponse>>;
   listChanges(): Promise<ApiResponse<ListChangesResponse>>;
   registerChange(
     payload: RegisterChangeRequest

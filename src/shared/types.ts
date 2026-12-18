@@ -62,6 +62,36 @@ export type RemediationProposalStatus =
   | 'CREATED'
   | 'FAILED';
 
+export type AnalysisDataMode = 'LIVE' | 'DEMO';
+
+export interface RankedReviewItem {
+  findingId: string;
+  nodeId: string;
+  code: string;
+  name: string;
+  type: ImpactNodeType;
+  classification: RelationshipClassification;
+  evidenceStatus: EvidenceStatus;
+  depth: number;
+  priorityRank: number;
+  reasons: string[];
+}
+
+export interface ImpactSummaryReport {
+  mode: AnalysisDataMode;
+  projectKey?: string;
+  totalImpactedEntities: number;
+  vehicleVariantsAffected: number;
+  componentsAffected: number;
+  specificationsAndValidationAffected: number;
+  qualityInvestigationsAffected: number;
+  confirmedCount: number;
+  potentialCount: number;
+  unknownCount: number;
+  evidenceGapCount: number;
+  needsHumanReviewFirst: RankedReviewItem[];
+}
+
 export interface EngineeringChange {
   id: string;
   changeReference: string;
@@ -70,7 +100,10 @@ export interface EngineeringChange {
   proposedComponentId: string;
   summary: string;
   status: EngineeringChangeStatus;
+  mode?: AnalysisDataMode;
   projectKey?: string;
+  maxDepth?: number;
+  partNumberPattern?: string;
   createdBy?: string;
   createdAt: string;
   updatedAt: string;
@@ -136,11 +169,14 @@ export interface AssessmentSummaryCounts {
 export interface Assessment {
   id: string;
   changeId: string;
+  mode?: AnalysisDataMode;
+  projectKey?: string;
   rootComponentId: string;
   analyzedAt: string;
   findings: ImpactFinding[];
   evidence: Evidence[];
   summaryCounts: AssessmentSummaryCounts;
+  impactSummary?: ImpactSummaryReport;
   approvalStatus: AssessmentApprovalStatus;
   approvedBy?: string;
   approvedAt?: string;

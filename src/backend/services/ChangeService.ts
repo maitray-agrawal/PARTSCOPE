@@ -1,8 +1,12 @@
-import type { RegisterChangeRequest } from '../../shared/api';
+import type {
+  RegisterChangeRequest,
+  RegisterLiveChangeRequest,
+} from '../../shared/api';
 import type { EngineeringChange, EngineeringChangeStatus } from '../../shared/types';
 import { PartscopeError } from '../errors';
 import { ChangeRepository } from '../repositories/ChangeRepository';
 import { ComponentService } from './ComponentService';
+import { LiveProjectService, normalizeMaxDepth } from './LiveProjectService';
 
 const MAX_SHORT_FIELD = 128;
 const MAX_SUMMARY_LENGTH = 2000;
@@ -16,16 +20,25 @@ function sanitizeIdPart(value: string): string {
     .replace(/^-+|-+$/g, '');
 }
 
+interface ValidatedCommonFields {
+  changeReference: string;
+  supplier: string;
+  oldComponentId: string;
+  proposedComponentId: string;
+  summary: string;
+  projectKey?: string;
+}
+
 export class ChangeService {
   constructor(
     private readonly changeRepo: ChangeRepository,
-    private readonly componentService: ComponentService
+    private readonly componentService: ComponentService,
+    private readonly liveProjectService?: LiveProjectService
   ) {}
 
-  public async registerChange(
-    input: RegisterChangeRequest,
-    callerAccountId?: string
-  ): Promise<EngineeringChange> {
+  private validateCommonFields(
+    input: RegisterChangeRequest | RegisterLiveChangeRequest
+  ): ValidatedCommonFields {
     if (!input || typeof input !== 'object' || Array.isArray(input)) {
       throw new PartscopeError(
         'VALIDATION_ERROR',
@@ -104,25 +117,133 @@ export class ChangeService {
       );
     }
 
-    await this.componentService.resolveChangeComponents(
+    return {
+      changeReference,
+      supplier,
       oldComponentId,
-      proposedComponentId
+      proposedComponentId,
+      summary,
+      projectKey,
+    };
+  }
+
+  public async registerChange(
+    input: RegisterChangeRequest,
+    callerAccountId?: string
+  ): Promise<EngineeringChange> {
+    if (input?.mode === 'LIVE') {
+      return this.registerLiveChange(
+        {
+          projectKey: input.projectKey ?? '',
+          changeReference: input.changeReference,
+          supplier: input.supplier,
+          oldComponentId: input.oldComponentId,
+          proposedComponentId: input.proposedComponentId,
+          summary: input.summary,
+        },
+        callerAccountId
+      );
+    }
+
+    const validated = this.validateCommonFields(input);
+
+    await this.componentService.resolveChangeComponents(
+      validated.oldComponentId,
+      validated.proposedComponentId
     );
 
-    const baseId = `EC-${sanitizeIdPart(oldComponentId)}-${sanitizeIdPart(proposedComponentId)}`;
+    const baseId = `EC-${sanitizeIdPart(validated.oldComponentId)}-${sanitizeIdPart(
+      validated.proposedComponentId
+    )}`;
     const existing = await this.changeRepo.findById(baseId);
     const id = existing ? `${baseId}-${Date.now()}` : baseId;
     const now = new Date().toISOString();
 
     const change: EngineeringChange = {
       id,
-      changeReference,
-      supplier,
-      oldComponentId,
-      proposedComponentId,
-      summary,
+      changeReference: validated.changeReference,
+      supplier: validated.supplier,
+      oldComponentId: validated.oldComponentId,
+      proposedComponentId: validated.proposedComponentId,
+      summary: validated.summary,
       status: 'DRAFT',
-      ...(projectKey ? { projectKey } : {}),
+      mode: 'DEMO',
+      ...(validated.projectKey ? { projectKey: validated.projectKey } : {}),
+      ...(callerAccountId ? { createdBy: callerAccountId } : {}),
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    await this.changeRepo.save(change);
+    return change;
+  }
+
+  public async registerLiveChange(
+    input: RegisterLiveChangeRequest,
+    callerAccountId?: string
+  ): Promise<EngineeringChange> {
+    if (!this.liveProjectService) {
+      throw new PartscopeError(
+        'INTERNAL_ERROR',
+        'Live Jira project service is not configured on this runtime.'
+      );
+    }
+
+    const validated = this.validateCommonFields(input);
+    if (!validated.projectKey) {
+      throw new PartscopeError(
+        'VALIDATION_ERROR',
+        'projectKey is required when registering a LIVE Jira project change.'
+      );
+    }
+
+    const maxDepth = normalizeMaxDepth(input.maxDepth);
+    const partNumberPattern =
+      typeof input.partNumberPattern === 'string' && input.partNumberPattern.trim()
+        ? input.partNumberPattern.trim()
+        : undefined;
+
+    const scan = await this.liveProjectService.scanProject({
+      projectKey: validated.projectKey,
+      partNumberPattern,
+      forceRefresh: Boolean(input.forceRefresh),
+    });
+
+    const rootNode = this.liveProjectService.resolveRootFromBundle(
+      scan.bundle,
+      scan.response.project.key,
+      validated.oldComponentId
+    );
+
+    if (
+      validated.proposedComponentId.toUpperCase() === rootNode.id.toUpperCase() ||
+      validated.proposedComponentId.toUpperCase() === rootNode.code.toUpperCase()
+    ) {
+      throw new PartscopeError(
+        'VALIDATION_ERROR',
+        `proposedComponentId ("${validated.proposedComponentId}") must differ from the existing item "${rootNode.code}".`
+      );
+    }
+
+    const baseId = `EC-LIVE-${sanitizeIdPart(scan.response.project.key)}-${sanitizeIdPart(
+      rootNode.code
+    )}`;
+    const existing = await this.changeRepo.findById(baseId);
+    const id = existing ? `${baseId}-${Date.now()}` : baseId;
+    const now = new Date().toISOString();
+
+    const change: EngineeringChange = {
+      id,
+      changeReference: validated.changeReference,
+      supplier: validated.supplier,
+      oldComponentId: rootNode.id,
+      proposedComponentId: validated.proposedComponentId,
+      summary: validated.summary,
+      status: 'DRAFT',
+      mode: 'LIVE',
+      projectKey: scan.response.project.key,
+      maxDepth,
+      ...(partNumberPattern ? { partNumberPattern } : {}),
       ...(callerAccountId ? { createdBy: callerAccountId } : {}),
       createdAt: now,
       updatedAt: now,
