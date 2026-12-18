@@ -22,10 +22,11 @@ When a Tier-1/Tier-2 automotive supplier discontinues or revises a component—f
 PARTSCOPE runs inside Jira Cloud (`jira:globalPage` and `jira:projectPage`) using React 19 Custom UI, Node.js 22 Forge functions, `@forge/kvs`, Jira REST API v3, and a read-only `rovo:agent` (`partscope-change-analyst`). It separates two explicit operational modes cleanly:
 
 1. **`LIVE Jira Project` Mode *(branch `quality/codegeist-winner-readiness`)*:**
-   - Lists accessible Jira projects and scans a chosen Jira project via cursor-paginated `POST /rest/api/3/search/jql` (`nextPageToken`) with HTTP `429` (`Retry-After`) backoff and per-project TTL caching in `@forge/kvs` (`live-project:<KEY>`).
+   - Lists accessible Jira projects and scans a chosen Jira project via cursor-paginated `POST /rest/api/3/search/jql` (`nextPageToken`, `500` issues default / up to `1,000` configurable) with HTTP `429` (`Retry-After`) backoff and **caller-isolated** TTL caching in `@forge/kvs` (`live-project:<KEY>:<sha256_caller_hash_16>`; bypassed automatically when `accountId` is absent).
    - Builds a project-isolated dependency graph across Jira **`issuelinks`** (`CONFIRMED`), external/unscanned issue links (`UNKNOWN`), and shared Jira **`components`**, **`labels`**, **`fixVersions`**, or configurable **part-number regex** mentions (`POTENTIAL`) up to configurable hop depth (`1–6`).
+   - Re-verifies the caller's Jira project access (`GET /rest/api/3/project/{key}`) across persisted `LIVE` reads and remediation mutations so workspace-shared KVS records never leak across Jira permissions.
    - Derives real evidence statuses (`CURRENT`, `OUTDATED`, `MISSING`, `CONFLICTING`) directly from Jira ticket metadata (stale update dates vs. root change, missing verification links, empty descriptions, conflicting issue dispositions) with clickable Jira issue-key citations.
-   - Surfaces ranked human review priorities (**Impact Summary**) and serves persisted LIVE findings + Jira URLs through the three read-only Rovo `GET` actions.
+   - Surfaces ranked human review priorities (**Impact Summary**) and serves priority-bounded (`<= 250 KB`, top `40` items inside Forge's `5 MB` Rovo limit) LIVE findings, URLs, and starter alias lookups (`EC-P204-P204B` ↔ `EC-P-204-P-204B`) through the three read-only Rovo `GET` actions.
 
 2. **`DEMO (Seeded Data)` Mode *(always clearly badged `DEMO`)*:**
    - Bundles the schema-validated synthetic dataset `partscope-p204-external-v1` (`12` nodes on branch `quality/codegeist-winner-readiness`; `11` nodes in Production `v2.0.0`) so reviewers can immediately reproduce `P-204 → P-204B` (`8` findings, `4` evidence gaps including `EV-UNRESOLVED-701`) and `P-999 → P-999B` (`0`-impact check) without creating Jira tickets first.
@@ -74,7 +75,7 @@ flowchart LR
 | Platform | Atlassian Forge (`nodejs22.x`), `manifest.yml` modules (`jira:projectPage`, `jira:globalPage`, `rovo:agent`, `action`, `function`) |
 | Frontend | React 19, TypeScript 5.8, Vite 6, `@forge/bridge` (`src/frontend/dist`) |
 | Backend & Engine | TypeScript Forge resolvers (`@forge/resolver`), deterministic BFS traversal engine (`MAX_TRAVERSAL_STATES = 100,000`), evidence evaluator |
-| Persistence | `@forge/kvs` (`StorageAdapter` with atomic KVS transactions up to 25 ops / 4 MB) + `InMemoryStorageAdapter` for deterministic tests |
+| Persistence | `@forge/kvs` (`StorageAdapter` with atomic KVS transactions up to 25 ops / 4 MB, and pre-save assessment compaction `<= 180 KiB` safely within Forge's official `240 KiB` per-value limit) + `InMemoryStorageAdapter` for deterministic tests |
 | Jira REST | `@forge/api` (`api.asUser().requestJira(...)`): `GET /rest/api/3/project/{key}`, `POST /rest/api/3/search/jql`, `POST /rest/api/3/issue` |
 | Scopes | `storage:app`, `read:jira-work`, `write:jira-work` |
 
@@ -152,15 +153,14 @@ See [`docs/JUDGE_ACCEPTANCE.md`](docs/JUDGE_ACCEPTANCE.md) for the full 11-step 
 
 ## 8. Testing & Quality Snapshot
 
-Release state and verification separation across **deployed `v2.0.0` (`57fc8cf2`)**, **deployed `v2.9.0` (`main @ a9c6375`)**, and **branch `quality/codegeist-winner-readiness` (`1bb0ccf`)**:
+Release state and verification separation across **deployed `v2.0.0` (`57fc8cf2`)**, **deployed `main @ a9c6375`**, and **release candidate branch `quality/codegeist-winner-readiness`**:
 
 | Scope | Outcome | Details |
 |---|---|---|
+| **Branch (`quality/codegeist-winner-readiness`)** | PASS (Local) | Automated/mocked suite on Node.js `24.22.1`: `typecheck`, `typecheck:ui`, `lint`, `npm test` (**27 files · 150 passed · 0 failed · 0 skipped** — mocked Jira HTTP / `InMemoryStorageAdapter` / jsdom), and `npm run build` |
 | **GitHub `main` (`a9c6375` / PR `#4` `965cfb2` + PR `#5`)** | PASS (CI Run `#47`) | Baseline automated/mocked suite on Node.js `24.22.1`: `typecheck`, `typecheck:ui`, `lint`, `npm test -- --coverage` (**24 files · 133 passed · 0 failed · 0 skipped**), and `npm run build` |
-| **Branch (`quality/codegeist-winner-readiness` @ `1bb0ccf`)** | PASS (Local) | Automated/mocked suite on Node.js `24.22.1`: `typecheck`, `typecheck:ui`, `lint`, `npm test -- --coverage` (**25 files · 138 passed · 0 failed · 0 skipped**; **83.38% Stmts · 81.63% Branch · 86.27% Funcs · 83.38% Lines**), and `npm run build` |
-| **Forge Development (`v2.9.0`)** | **DEPLOYED** | Deployed from `main @ a9c6375` (`11` nodes + PR `#4` hardening). *Live `1bb0ccf` redeploy currently `BLOCKED` by remote Forge Rovo validation (`MANIFEST_INVALID_RULE / Agent not allowed`, Request IDs `260cb95887d1472eac55e36dd6405a13` & `afeaa3e02ff54ba8addd469b3f498d4a`).* |
-| **Local Forge Manifest Validation** | PASS | `forge lint -e development` (`@forge/cli@16.1.0`) — `No issues found.` (Forge runtime in [`manifest.yml`](manifest.yml) is `nodejs22.x`) |
-| **Forge Production (`2.0.0`)** | **`2.0.0` LIVE** | Deployed from protected baseline `57fc8cf2a6958b0ebcbe0af844935e16467e2119` (`forge eligibility -e production`: **Eligible**; untouched). *Merging code to GitHub never auto-deploys to Forge.* |
+| **Local Forge Manifest Validation** | PASS | `forge lint -e development` (`@forge/cli@16.1.0`) — `No issues found.` (Forge runtime in [`manifest.yml`](manifest.yml) is `nodejs22.x`; `manifest.yml` untouched since `c76e71e`) |
+| **Forge Production (`2.0.0`)** | **`2.0.0` LIVE** | Signed release from protected baseline `57fc8cf2a6958b0ebcbe0af844935e16467e2119` (`11`-node seeded `DEMO` workflow; does **not** yet include `LIVE Jira Project` mode from `quality/codegeist-winner-readiness` unless promoted). *Merging code to GitHub never auto-deploys to Forge.* |
 
 See [`docs/RESULTS.md`](docs/RESULTS.md), [`docs/TESTING.md`](docs/TESTING.md), and [`docs/JUDGE_ACCEPTANCE.md`](docs/JUDGE_ACCEPTANCE.md) for full breakdowns and clean-site acceptance instructions.
 
@@ -184,9 +184,10 @@ All captures show genuine Atlassian Jira Cloud & Forge sessions:
 
 ## 10. Known Limitations
 
-- **Live Jira Scan Scope:** Live Jira scanning caps paginated reads at `500` issues by default (configurable up to `1,000` issues per project) to stay cleanly inside Forge resolver execution limits, and infers `POTENTIAL` links from shared Jira components, labels, fixVersions, and part-number text matches that still require human verification.
+- **Live Jira Scan Scope & KVS Budget:** Live Jira scanning caps paginated reads at `500` issues by default (`1,000` configurable max) and compacts persisted assessments above `180 KiB` (with an explicit warning) to stay safely below Forge KVS's official `240 KiB` per-value limit while preserving full `summaryCounts` and top risk-ranked items. Heuristic `POTENTIAL` links still require human engineering verification.
+- **Rovo Payload Bounding:** Rovo actions are strictly bounded to `<= 250 KB` (top `40` risk-ranked items, reporting `truncated` and `totalAvailableCount`), safely below Forge's `5 MB` Rovo action payload ceiling. *(Note: an earlier mocked 1,000-issue stress probe observed `3.77 MB` only because the test harness bypassed `JiraIntegrationService`'s default `500`-issue cap prior to introducing response bounding.)*
 - **No Direct External PLM/ERP Connector (`KI-07`):** Live data comes from Jira Cloud REST API v3; offline BOMs/PLM feeds are not directly integrated in this release.
-- **Deployed vs. Branch State:** Production `v2.0.0` (`57fc8cf2`) and Development `v2.9.0` (`main @ a9c6375`) predate the `LIVE Jira Project` enhancements on branch `quality/codegeist-winner-readiness` (redeploy to Forge `development` is pending resolution of Atlassian's remote `Agent not allowed` Rovo validation check).
+- **Deployed Production (`v2.0.0`) vs. Release Candidate:** Production `v2.0.0` (`57fc8cf2`) serves the `11`-node synthetic `DEMO` workflow (`P-204 → P-204B`) and still pre-fills `PART` in Decision Room; `LIVE Jira Project` mode, caller-scoped caching, and the 4-step guided UI live on `quality/codegeist-winner-readiness` (and Development when deployed).
 
 All additional limitations, deferred post-hackathon items, and deployment notes are documented transparently in [`docs/KNOWN_ISSUES.md`](docs/KNOWN_ISSUES.md).
 
