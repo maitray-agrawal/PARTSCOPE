@@ -72,7 +72,8 @@ export function createPartscopeContainer(
   );
   const rovoService = new RovoIntegrationService(
     assessmentService,
-    remediationService
+    remediationService,
+    changeService
   );
 
   return {

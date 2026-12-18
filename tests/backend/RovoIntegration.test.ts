@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { InMemoryStorageAdapter } from '../../src/backend/repositories/InMemoryStorageAdapter';
+import type { StorageAdapter } from '../../src/backend/repositories/StorageAdapter';
 import { createPartscopeContainer } from '../../src/backend/resolvers/partscopeResolver';
 import type { JiraClient } from '../../src/backend/services/JiraIntegrationService';
 import {
@@ -531,5 +532,100 @@ describe('Rovo Read-Only Integration & Privacy', () => {
     expect(remRes.ok).toBe(true);
     expect(remRes.data?.remediationSummary).toBeNull();
     expect(writeCalled).toBe(false);
+  });
+
+  it('F-01: resolves EC-P204-P204B starter aliases, fails clearly on ambiguity, and returns helpful no-analysis errors across all 3 actions with zero writes', async () => {
+    const emptyStorage = new InMemoryStorageAdapter();
+    let setCalls = 0;
+    const trackingStorage: StorageAdapter = {
+      get: emptyStorage.get.bind(emptyStorage),
+      set: async (k, v) => {
+        setCalls += 1;
+        return emptyStorage.set(k, v);
+      },
+      delete: emptyStorage.delete.bind(emptyStorage),
+      queryPrefix: emptyStorage.queryPrefix.bind(emptyStorage),
+      transact: emptyStorage.transact.bind(emptyStorage),
+    };
+
+    const emptyContainer = createPartscopeContainer(trackingStorage, unusedJira);
+    const emptyRovo = createRovoActionHandler(emptyContainer.rovoService);
+
+    for (const actionKey of [
+      'get-assessment-context',
+      'get-evidence-details',
+      'get-remediation-summary',
+    ] as const) {
+      const res = (await emptyRovo(
+        { inputs: { changeId: 'EC-P204-P204B' } },
+        { actionKey }
+      )) as ApiResponse<unknown>;
+      expect(res.ok).toBe(false);
+      expect(res.error?.code).toBe('NOT_FOUND');
+      expect(res.error?.message).toContain(
+        'No analysis yet — open PARTSCOPE and run the DEMO analysis or scan a Jira project first.'
+      );
+      expect(res.error?.message).not.toMatch(/analyzeChange|registerChange/i);
+    }
+    expect(setCalls).toBe(0);
+
+    // Register & analyze P-204 -> P-204B (creates canonical EC-P-204-P-204B)
+    const demoChange = await emptyContainer.changeService.registerChange({
+      changeReference: 'PCN-2026-204B-NEW',
+      supplier: 'Kestrel Connect Systems',
+      oldComponentId: 'P-204',
+      proposedComponentId: 'P-204B',
+      summary: 'Starter alias test',
+    });
+    expect(demoChange.id).toBe('EC-P-204-P-204B');
+    await emptyContainer.assessmentService.analyzeChange(demoChange.id);
+
+    const setsAfterSetup = setCalls;
+
+    // Both EC-P204-P204B (manifest starter) and P-204 must resolve across all 3 actions
+    for (const query of ['EC-P204-P204B', 'P-204']) {
+      const ctx = (await emptyRovo(
+        { inputs: { changeId: query } },
+        { actionKey: 'get-assessment-context' }
+      )) as ApiResponse<RovoContextInvestigation>;
+      expect(ctx.ok).toBe(true);
+      expect(ctx.data?.changeId).toBe('EC-P-204-P-204B');
+
+      const ev = (await emptyRovo(
+        { inputs: { changeId: query } },
+        { actionKey: 'get-evidence-details' }
+      )) as ApiResponse<RovoEvidenceActionResponse>;
+      expect(ev.ok).toBe(true);
+      expect(ev.data?.changeId).toBe('EC-P-204-P-204B');
+
+      const rem = (await emptyRovo(
+        { inputs: { changeId: query } },
+        { actionKey: 'get-remediation-summary' }
+      )) as ApiResponse<RovoRemediationActionResponse>;
+      expect(rem.ok).toBe(true);
+      expect(rem.data?.changeId).toBe('EC-P-204-P-204B');
+    }
+
+    // Adding a second analyzed P-204 -> P-204B change makes "P-204" ambiguous -> CONFLICT
+    const secondChange = await emptyContainer.changeService.registerChange({
+      changeReference: 'PCN-2026-204B-SECOND',
+      supplier: 'Kestrel Connect Systems',
+      oldComponentId: 'P-204',
+      proposedComponentId: 'P-204B',
+      summary: 'Second analyzed P-204 change',
+    });
+    await emptyContainer.assessmentService.analyzeChange(secondChange.id);
+
+    const setsBeforeAmbiguousCheck = setCalls;
+    const ambigRes = (await emptyRovo(
+      { inputs: { changeId: 'P-204' } },
+      { actionKey: 'get-assessment-context' }
+    )) as ApiResponse<unknown>;
+    expect(ambigRes.ok).toBe(false);
+    expect(ambigRes.error?.code).toBe('CONFLICT');
+    expect(ambigRes.error?.message).toContain(demoChange.id);
+    expect(ambigRes.error?.message).toContain(secondChange.id);
+    expect(setsAfterSetup).toBeGreaterThan(0);
+    expect(setCalls).toBe(setsBeforeAmbiguousCheck);
   });
 });

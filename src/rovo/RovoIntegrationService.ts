@@ -10,11 +10,14 @@ import type {
 } from '../shared/api';
 import type {
   Assessment,
+  EngineeringChange,
   Evidence,
   ImpactFinding,
   RemediationProposal,
 } from '../shared/types';
+import { PartscopeError } from '../backend/errors';
 import { AssessmentService } from '../backend/services/AssessmentService';
+import { ChangeService } from '../backend/services/ChangeService';
 import { RemediationService } from '../backend/services/RemediationService';
 
 function toRovoEvidenceRecord(ev: Evidence): RovoEvidenceRecord {
@@ -117,21 +120,127 @@ function toRovoRemediationSummary(
   };
 }
 
+function normalizeCompactIdentifier(value: string): string {
+  return value.trim().toUpperCase().replace(/[^A-Z0-9]+/g, '');
+}
+
 /**
  * Read-only Rovo contextual investigation service over persisted PARTSCOPE records.
  * Never alters graph reachability, upgrades uncertainty labels, invents evidence,
- * exposes reviewer account identifiers, or authorizes Jira issue creation.
+ * exposes reviewer account identifiers, writes storage, or authorizes Jira issue creation.
  */
 export class RovoIntegrationService {
   constructor(
     private readonly assessmentService: AssessmentService,
-    private readonly remediationService: RemediationService
+    private readonly remediationService: RemediationService,
+    private readonly changeService?: ChangeService
   ) {}
+
+  private async resolveAnalyzedAssessment(queryRaw: string): Promise<Assessment> {
+    const query = typeof queryRaw === 'string' ? queryRaw.trim() : '';
+    if (!query || query.length > 128) {
+      throw new PartscopeError('VALIDATION_ERROR', 'Valid changeId is required.');
+    }
+
+    const direct = await this.assessmentService.findAssessmentOptional(query);
+    if (direct) {
+      return direct;
+    }
+
+    if (!this.changeService) {
+      throw new PartscopeError(
+        'NOT_FOUND',
+        `No analysis yet — open PARTSCOPE and run the DEMO analysis or scan a Jira project first.`,
+        { status: 'NO_ANALYSIS_YET', requestedChangeId: query }
+      );
+    }
+
+    const allChanges = await this.changeService.listChanges();
+    const compactQuery = normalizeCompactIdentifier(query);
+    const upperQuery = query.toUpperCase();
+
+    const findMatchedWithAssessments = async (candidates: EngineeringChange[]) => {
+      const pairs = await Promise.all(
+        candidates.map(async (c) => ({
+          change: c,
+          assessment: await this.assessmentService.findAssessmentOptional(c.id),
+        }))
+      );
+      return pairs;
+    };
+
+    // Tier 1: Compact normalized ID match (e.g. EC-P204-P204B <-> EC-P-204-P-204B)
+    const idAliasCandidates = allChanges.filter(
+      (c) => normalizeCompactIdentifier(c.id) === compactQuery
+    );
+    if (idAliasCandidates.length > 0) {
+      const resolved = await findMatchedWithAssessments(idAliasCandidates);
+      const analyzed = resolved.filter((r) => Boolean(r.assessment));
+      if (analyzed.length === 1 && analyzed[0].assessment) {
+        return analyzed[0].assessment;
+      }
+      if (analyzed.length > 1) {
+        throw new PartscopeError(
+          'CONFLICT',
+          `Identifier "${query}" matched multiple analyzed engineering changes (${analyzed
+            .map((a) => a.change.id)
+            .join(', ')}). Specify the exact Change ID.`,
+          { matchingChangeIds: analyzed.map((a) => a.change.id) }
+        );
+      }
+    }
+
+    // Tier 2: Unambiguous changeReference, oldComponentId, or Jira issue key match
+    const refOrPartCandidates = allChanges.filter((c) => {
+      const oldBare = c.oldComponentId.replace(/^JIRA-|^PART-|^JCOMP-/i, '');
+      return (
+        c.changeReference.toUpperCase() === upperQuery ||
+        c.oldComponentId.toUpperCase() === upperQuery ||
+        oldBare.toUpperCase() === upperQuery ||
+        normalizeCompactIdentifier(oldBare) === compactQuery ||
+        normalizeCompactIdentifier(c.changeReference) === compactQuery
+      );
+    });
+
+    if (refOrPartCandidates.length > 0) {
+      const resolved = await findMatchedWithAssessments(refOrPartCandidates);
+      const analyzed = resolved.filter((r) => Boolean(r.assessment));
+      if (analyzed.length === 1 && analyzed[0].assessment) {
+        return analyzed[0].assessment;
+      }
+      if (analyzed.length > 1) {
+        throw new PartscopeError(
+          'CONFLICT',
+          `Reference "${query}" is ambiguous across ${analyzed.length} analyzed changes (${analyzed
+            .map((a) => a.change.id)
+            .join(', ')}). Specify the exact Change ID.`,
+          { matchingChangeIds: analyzed.map((a) => a.change.id) }
+        );
+      }
+    }
+
+    const availablePairs = await findMatchedWithAssessments(allChanges.slice(0, 10));
+    const availableAnalyzedIds = availablePairs
+      .filter((p) => Boolean(p.assessment))
+      .map((p) => p.change.id);
+
+    throw new PartscopeError(
+      'NOT_FOUND',
+      availableAnalyzedIds.length > 0
+        ? `No analysis yet for "${query}" — open PARTSCOPE and run the DEMO analysis or scan a Jira project first. Available analyzed changes: ${availableAnalyzedIds.join(', ')}.`
+        : 'No analysis yet — open PARTSCOPE and run the DEMO analysis or scan a Jira project first.',
+      {
+        status: 'NO_ANALYSIS_YET',
+        requestedChangeId: query,
+        availableChangeIds: availableAnalyzedIds,
+      }
+    );
+  }
 
   public async getAssessmentContext(
     changeId: string
   ): Promise<RovoContextInvestigation> {
-    const assessment = await this.assessmentService.getAssessment(changeId);
+    const assessment = await this.resolveAnalyzedAssessment(changeId);
     const proposal = await this.remediationService.getLatestProposal(assessment.changeId);
 
     return this.buildInvestigation(assessment, proposal);
@@ -141,8 +250,9 @@ export class RovoIntegrationService {
     changeId: string,
     evidenceId?: string
   ): Promise<RovoEvidenceActionResponse> {
+    const resolvedAssessment = await this.resolveAnalyzedAssessment(changeId);
     const result = await this.assessmentService.getEvidence(
-      changeId,
+      resolvedAssessment.changeId,
       evidenceId ? [evidenceId] : undefined
     );
 
@@ -167,9 +277,12 @@ export class RovoIntegrationService {
   public async getRemediationContext(
     changeId: string
   ): Promise<RovoRemediationActionResponse> {
-    const proposal = await this.remediationService.getLatestProposal(changeId);
+    const resolvedAssessment = await this.resolveAnalyzedAssessment(changeId);
+    const proposal = await this.remediationService.getLatestProposal(
+      resolvedAssessment.changeId
+    );
     return {
-      changeId,
+      changeId: resolvedAssessment.changeId,
       remediationSummary: toRovoRemediationSummary(proposal),
       guardrails: [...ROVO_GUARDRAILS],
     };

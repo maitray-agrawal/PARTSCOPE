@@ -175,6 +175,16 @@ export class AssessmentService {
     return { change: updatedChange, assessment };
   }
 
+  public async findAssessmentOptional(
+    changeId: string
+  ): Promise<Assessment | undefined> {
+    const trimmed = typeof changeId === 'string' ? changeId.trim() : '';
+    if (!trimmed || trimmed.length > 128) {
+      return undefined;
+    }
+    return this.assessmentRepo.findByChangeId(trimmed);
+  }
+
   public async getAssessment(changeId: string): Promise<Assessment> {
     const trimmed = typeof changeId === 'string' ? changeId.trim() : '';
     if (!trimmed || trimmed.length > 128) {
@@ -185,7 +195,7 @@ export class AssessmentService {
     if (!assessment) {
       throw new PartscopeError(
         'NOT_FOUND',
-        `No impact assessment exists yet for engineering change "${trimmed}". Run analyzeChange first.`
+        `No analysis yet for "${trimmed}" — open PARTSCOPE and run the DEMO analysis or scan a Jira project first.`
       );
     }
     return assessment;
