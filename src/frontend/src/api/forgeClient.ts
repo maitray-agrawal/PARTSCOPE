@@ -25,6 +25,8 @@ import type {
   RovoContextInvestigation,
   ScanLiveProjectRequest,
   ScanLiveProjectResponse,
+  SeedLiveSampleDataRequest,
+  SeedLiveSampleDataResponse,
   UpdateProposalProjectRequest,
   UpdateProposalProjectResponse,
 } from '../../../shared/api';
@@ -74,6 +76,11 @@ export const partscopeApi = {
   registerLiveChange: (payload: RegisterLiveChangeRequest) =>
     callResolver<RegisterLiveChangeRequest, RegisterChangeResponse>(
       RESOLVER_OPERATIONS.REGISTER_LIVE_CHANGE,
+      payload
+    ),
+  seedLiveSampleData: (payload: SeedLiveSampleDataRequest) =>
+    callResolver<SeedLiveSampleDataRequest, SeedLiveSampleDataResponse>(
+      RESOLVER_OPERATIONS.SEED_LIVE_SAMPLE_DATA,
       payload
     ),
   registerChange: (payload: RegisterChangeRequest) =>

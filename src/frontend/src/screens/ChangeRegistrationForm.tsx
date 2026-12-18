@@ -5,16 +5,19 @@ import type {
   LivePartCandidate,
   ScanLiveProjectRequest,
   ScanLiveProjectResponse,
+  SeedLiveSampleDataResponse,
 } from '../../../shared/api';
 import {
   DEFAULT_LIVE_MAX_DEPTH,
   DEMO_CHANGE_PRESETS,
+  LIVE_SAMPLE_ISSUE_BLUEPRINTS,
 } from '../../../shared/constants';
 import type {
   AnalysisDataMode,
   Assessment,
   EngineeringChange,
 } from '../../../shared/types';
+import { ConfirmDialog } from '../components/ConfirmDialog';
 import { StateBlock } from '../components/StateBlock';
 import { StatusBadge } from '../components/StatusBadge';
 import type { PartscopeService } from '../services';
@@ -250,10 +253,20 @@ export function ChangeRegistrationForm({
   >({});
   const [localScanning, setLocalScanning] = useState<boolean>(false);
   const [localScanError, setLocalScanError] = useState<ApiError | null>(null);
+  const [seedModalOpen, setSeedModalOpen] = useState<boolean>(false);
+  const [seedingSample, setSeedingSample] = useState<boolean>(false);
+  const [seedResult, setSeedResult] = useState<SeedLiveSampleDataResponse | null>(
+    null
+  );
+  const [seedError, setSeedError] = useState<ApiError | null>(null);
+  const [scanningAndAnalyzingSample, setScanningAndAnalyzingSample] =
+    useState<boolean>(false);
 
   const mountedRef = useRef<boolean>(true);
   const inFlightSubmitRef = useRef<boolean>(false);
   const inFlightAnalyzeRef = useRef<boolean>(false);
+  const inFlightSeedRef = useRef<boolean>(false);
+  const inFlightSeedAnalyzeRef = useRef<boolean>(false);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -311,6 +324,9 @@ export function ChangeRegistrationForm({
         setCandidateFilter('');
         setRegisteredChange(null);
         setAnalysisResult(null);
+        setSeedModalOpen(false);
+        setSeedResult(null);
+        setSeedError(null);
         setValues((prev) => ({
           ...prev,
           projectKey: next,
@@ -401,6 +417,175 @@ export function ChangeRegistrationForm({
     } finally {
       if (mountedRef.current) {
         setLocalScanning(false);
+      }
+    }
+  };
+
+  const handleOpenSeedConfirm = () => {
+    const projectKey = (values.projectKey ?? '').trim().toUpperCase();
+    if (!PROJECT_KEY_PATTERN.test(projectKey)) {
+      setFieldErrors((prev) => ({
+        ...prev,
+        projectKey:
+          'Enter a valid uppercase Jira project key (e.g. ENG, PSQA) before creating sample data.',
+      }));
+      return;
+    }
+    setFieldErrors((prev) => ({ ...prev, projectKey: undefined }));
+    setSeedError(null);
+    setSeedModalOpen(true);
+  };
+
+  const handleConfirmSeedSample = async () => {
+    if (inFlightSeedRef.current || seedingSample) return;
+    if (!service.seedLiveSampleData) {
+      setSeedModalOpen(false);
+      setSeedError({
+        code: 'INTERNAL_ERROR',
+        message: 'Sample data creation is unavailable in the current service adapter.',
+      });
+      return;
+    }
+
+    const projectKey = (values.projectKey ?? '').trim().toUpperCase();
+    inFlightSeedRef.current = true;
+    setSeedingSample(true);
+    setSeedError(null);
+    try {
+      const res = await service.seedLiveSampleData({ projectKey });
+      if (!mountedRef.current) return;
+      setSeedModalOpen(false);
+      if (!res.ok || !res.data) {
+        setSeedError(
+          res.error ?? {
+            code: 'JIRA_API_ERROR',
+            message: 'Unable to create sample engineering data in Jira.',
+          }
+        );
+        return;
+      }
+      setSeedResult(res.data);
+    } catch (err: unknown) {
+      if (!mountedRef.current) return;
+      setSeedModalOpen(false);
+      setSeedError({
+        code: 'INTERNAL_ERROR',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Unexpected error creating sample engineering data.',
+      });
+    } finally {
+      inFlightSeedRef.current = false;
+      if (mountedRef.current) {
+        setSeedingSample(false);
+      }
+    }
+  };
+
+  const handleScanAndAnalyzeSample = async () => {
+    if (inFlightSeedAnalyzeRef.current || scanningAndAnalyzingSample || !seedResult) {
+      return;
+    }
+    const projectKey = seedResult.project.key;
+    const rootIssueKey = seedResult.rootIssueKey;
+    if (!rootIssueKey) {
+      setApiError({
+        code: 'VALIDATION_ERROR',
+        message: 'No sample root component key was available to analyze.',
+      });
+      return;
+    }
+
+    inFlightSeedAnalyzeRef.current = true;
+    setScanningAndAnalyzingSample(true);
+    setApiError(null);
+    try {
+      if (onScanProject) {
+        await onScanProject({ projectKey, forceRefresh: true });
+      } else {
+        const scanRes = await service.scanLiveProject({
+          projectKey,
+          forceRefresh: true,
+        });
+        if (!mountedRef.current) return;
+        if (!scanRes.ok || !scanRes.data) {
+          setLocalScanError(
+            scanRes.error ?? {
+              code: 'JIRA_API_ERROR',
+              message: 'Unable to scan seeded sample Jira project.',
+            }
+          );
+          return;
+        }
+        const scanned = scanRes.data;
+        setLocalScanResultsByProject((prev) => ({
+          ...prev,
+          [scanned.project.key]: scanned,
+        }));
+      }
+
+      if (!mountedRef.current) return;
+      const sampleValues: ChangeRegistrationValues = {
+        projectKey,
+        changeReference: 'PCN-SAMPLE-BRK204',
+        supplier: 'Apex Sample Systems',
+        oldComponentId: rootIssueKey,
+        proposedComponentId: 'BRK-204B',
+        summary: `Assess sample engineering change BRK-204 (${rootIssueKey}) -> BRK-204B (sample data).`,
+      };
+      setValues(sampleValues);
+      setFieldErrors({});
+
+      const regResult = await submitLiveChangeRegistration(service, sampleValues, {
+        maxDepth,
+        partNumberPattern: partNumberPattern.trim() || undefined,
+      });
+      if (!mountedRef.current) return;
+      if (regResult.kind === 'invalid') {
+        setFieldErrors(regResult.errors);
+        return;
+      }
+      if (regResult.kind === 'error') {
+        setApiError(regResult.error);
+        return;
+      }
+
+      const registered = regResult.change;
+      setRegisteredChange(registered);
+      setAnalysisResult(null);
+      onRegistered?.(registered);
+
+      const analyzeRes = await service.analyzeChange({
+        changeId: registered.id,
+      });
+      if (!mountedRef.current) return;
+      if (!analyzeRes.ok || !analyzeRes.data) {
+        setApiError(
+          analyzeRes.error ?? {
+            code: 'INTERNAL_ERROR',
+            message: 'Registered sample change, but impact analysis failed.',
+          }
+        );
+        return;
+      }
+
+      setRegisteredChange(analyzeRes.data.change);
+      setAnalysisResult(analyzeRes.data.assessment);
+      onAnalyzed?.(analyzeRes.data.change, analyzeRes.data.assessment);
+    } catch (err: unknown) {
+      if (!mountedRef.current) return;
+      setApiError({
+        code: 'INTERNAL_ERROR',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Unexpected error scanning and analyzing sample data.',
+      });
+    } finally {
+      inFlightSeedAnalyzeRef.current = false;
+      if (mountedRef.current) {
+        setScanningAndAnalyzingSample(false);
       }
     }
   };
@@ -672,15 +857,33 @@ export function ChangeRegistrationForm({
                   <button
                     type="button"
                     className="ps-btn"
-                    disabled={effectiveScanning}
+                    disabled={
+                      effectiveScanning || seedingSample || scanningAndAnalyzingSample
+                    }
                     onClick={() => void handleScanProject(true)}
                   >
                     Refresh
                   </button>
                 )}
+                <button
+                  type="button"
+                  className="ps-btn"
+                  disabled={
+                    effectiveScanning ||
+                    seedingSample ||
+                    scanningAndAnalyzingSample ||
+                    !service.seedLiveSampleData
+                  }
+                  onClick={handleOpenSeedConfirm}
+                >
+                  {seedingSample
+                    ? 'Creating sample data…'
+                    : 'Create sample engineering data'}
+                </button>
               </div>
               <span id="reg-project-key-hint" className="ps-field__hint">
-                Reads issues via Jira REST API using your permissions (zero writes).
+                Scan reads issues via Jira REST API using your permissions (zero writes).
+                &ldquo;Create sample engineering data&rdquo; asks confirmation before writing up to 10 clearly labeled sample issues.
               </span>
               {fieldErrors.projectKey && (
                 <p id="reg-project-key-error" className="ps-field__error" role="alert">
@@ -689,6 +892,115 @@ export function ChangeRegistrationForm({
               )}
             </div>
           </div>
+
+          {seedError && (
+            <div style={{ marginTop: '10px' }}>
+              <StateBlock kind="error" error={seedError} />
+            </div>
+          )}
+
+          {seedResult && (
+            <div
+              className="ps-panel"
+              data-testid="live-sample-seed-result"
+              style={{ marginTop: '10px', padding: '12px' }}
+            >
+              <div
+                className="ps-inline"
+                style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}
+              >
+                <div>
+                  <strong>
+                    Sample engineering data in {seedResult.project.key}
+                  </strong>{' '}
+                  <span
+                    className="ps-mono"
+                    style={{ fontSize: '11px', color: 'var(--ps-text-muted)' }}
+                  >
+                    (label: {seedResult.correlationLabel})
+                  </span>
+                </div>
+                <span
+                  className={`ps-badge ${
+                    seedResult.partialFailureError
+                      ? 'ps-badge--unknown'
+                      : seedResult.alreadyExisted
+                      ? 'ps-badge--potential'
+                      : 'ps-badge--confirmed'
+                  }`}
+                >
+                  {seedResult.partialFailureError
+                    ? 'Partial failure'
+                    : seedResult.alreadyExisted
+                    ? 'Already present (reused)'
+                    : `${seedResult.createdIssueKeys.length} sample issues created`}
+                </span>
+              </div>
+
+              {seedResult.partialFailureError && (
+                <div
+                  className="ps-inline-alert ps-inline-alert--danger"
+                  role="alert"
+                  style={{ marginTop: '8px' }}
+                >
+                  <strong>Sample creation stopped early:</strong>{' '}
+                  {seedResult.partialFailureError} Created issues so far were
+                  preserved so you can inspect or delete them in Jira using label{' '}
+                  <span className="ps-mono">{seedResult.correlationLabel}</span>.
+                </div>
+              )}
+
+              <div style={{ fontSize: '12px', marginTop: '8px', lineHeight: 1.5 }}>
+                {seedResult.createdIssueKeys.length > 0 && (
+                  <div>
+                    <strong>Created keys:</strong>{' '}
+                    <span className="ps-mono">
+                      {seedResult.createdIssueKeys.join(', ')}
+                    </span>
+                  </div>
+                )}
+                {seedResult.reusedIssueKeys.length > 0 && (
+                  <div>
+                    <strong>Reused existing keys:</strong>{' '}
+                    <span className="ps-mono">
+                      {seedResult.reusedIssueKeys.join(', ')}
+                    </span>
+                  </div>
+                )}
+                <div>
+                  <strong>Issue links:</strong> {seedResult.linksCreatedCount} created,{' '}
+                  {seedResult.linksSkippedCount} skipped
+                  {seedResult.linkTypeUsed ? ` (type: ${seedResult.linkTypeUsed})` : ''}.
+                </div>
+              </div>
+
+              {seedResult.warnings.length > 0 && (
+                <ul
+                  className="ps-field__hint"
+                  style={{ margin: '8px 0 0 18px', color: 'var(--ps-text)' }}
+                >
+                  {seedResult.warnings.map((w) => (
+                    <li key={w}>{w}</li>
+                  ))}
+                </ul>
+              )}
+
+              {seedResult.rootIssueKey && (
+                <div className="ps-inline" style={{ marginTop: '10px', gap: '8px' }}>
+                  <button
+                    type="button"
+                    className="ps-btn ps-btn-primary"
+                    disabled={scanningAndAnalyzingSample || effectiveScanning}
+                    onClick={() => void handleScanAndAnalyzeSample()}
+                  >
+                    {scanningAndAnalyzingSample
+                      ? 'Scanning & analyzing sample…'
+                      : 'Scan and analyze now'}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
 
           <details style={{ marginTop: '8px' }}>
             <summary style={{ cursor: 'pointer', fontSize: '12px', fontWeight: 600 }}>
@@ -1124,6 +1436,43 @@ export function ChangeRegistrationForm({
           )}
         </div>
       )}
+
+      <ConfirmDialog
+        open={seedModalOpen}
+        title={`Create sample engineering data in ${normalizedActiveProjectKey || 'Jira'}?`}
+        description={`You are about to create up to ${LIVE_SAMPLE_ISSUE_BLUEPRINTS.length} fictional automotive engineering issues and dependency links in Jira project ${
+          normalizedActiveProjectKey || '(unspecified)'
+        } so you can test LIVE scanning, evidence gaps, and Rovo answers immediately. Existing sample issues are reused without duplicating.`}
+        confirmLabel={
+          seedingSample
+            ? 'Creating sample issues…'
+            : `Create up to ${LIVE_SAMPLE_ISSUE_BLUEPRINTS.length} sample issues`
+        }
+        busy={seedingSample}
+        boundaryNotice="Confirmation required: PARTSCOPE never writes to Jira automatically. Every created issue carries a project-scoped sample label and (sample data) summary so it can be filtered or deleted in seconds."
+        onConfirm={() => void handleConfirmSeedSample()}
+        onCancel={() => {
+          if (!seedingSample) setSeedModalOpen(false);
+        }}
+      >
+        <ol
+          style={{
+            margin: 0,
+            paddingLeft: '18px',
+            fontSize: '12px',
+            lineHeight: 1.5,
+            maxHeight: '220px',
+            overflowY: 'auto',
+          }}
+        >
+          {LIVE_SAMPLE_ISSUE_BLUEPRINTS.map((bp) => (
+            <li key={bp.itemSuffix}>
+              <strong>[{bp.issueType}]</strong> {bp.summary}{' '}
+              <span style={{ color: 'var(--ps-text-muted)' }}>({bp.role})</span>
+            </li>
+          ))}
+        </ol>
+      </ConfirmDialog>
     </section>
   );
 }

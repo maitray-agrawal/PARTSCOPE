@@ -16,6 +16,8 @@ import type {
   RovoRemediationSummary,
   ScanLiveProjectRequest,
   ScanLiveProjectResponse,
+  SeedLiveSampleDataRequest,
+  SeedLiveSampleDataResponse,
   UpdateProposalProjectRequest,
 } from '../../../shared/api';
 import {
@@ -1295,6 +1297,39 @@ export function createMockService(
       };
 
       return ok(investigation);
+    },
+
+    async seedLiveSampleData(payload: SeedLiveSampleDataRequest) {
+      await wait(delayMs);
+      if (faultMode === 'permission_denied') {
+        return fail(
+          'PERMISSION_DENIED',
+          'Simulated permission error creating Jira sample issues.'
+        );
+      }
+      if (faultMode === 'api_error') {
+        return fail(
+          'INTERNAL_ERROR',
+          'Simulated error seeding Jira sample engineering issues.'
+        );
+      }
+      const key = (payload?.projectKey ?? '').trim().toUpperCase();
+      if (!/^[A-Z][A-Z0-9_]{0,19}$/.test(key)) {
+        return fail('VALIDATION_ERROR', `Invalid projectKey "${key}".`);
+      }
+      const data: SeedLiveSampleDataResponse = {
+        project: { id: key, key, name: `${key} Sandbox` },
+        correlationLabel: `partscope-sample-${key.toLowerCase()}`,
+        alreadyExisted: false,
+        createdIssueKeys: Array.from({ length: 10 }, (_, i) => `${key}-${i + 1}`),
+        reusedIssueKeys: [],
+        rootIssueKey: `${key}-1`,
+        linksCreatedCount: 10,
+        linksSkippedCount: 0,
+        linkTypeUsed: 'Relates',
+        warnings: [],
+      };
+      return ok(data);
     },
   };
 }

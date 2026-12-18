@@ -87,6 +87,7 @@ export const RESOLVER_OPERATIONS = {
   LIST_PROJECTS: 'listProjects',
   SCAN_LIVE_PROJECT: 'scanLiveProject',
   REGISTER_LIVE_CHANGE: 'registerLiveChange',
+  SEED_LIVE_SAMPLE_DATA: 'seedLiveSampleData',
   REGISTER_CHANGE: 'registerChange',
   GET_CHANGE: 'getChange',
   LIST_CHANGES: 'listChanges',
@@ -139,5 +140,108 @@ export const DEMO_CHANGE_PRESETS: readonly DemoChangePreset[] = [
     summary:
       'Surface finish revision on isolated bracket clip P-999 (no-impact check).',
     expectedFindingsCount: 0,
+  },
+] as const;
+
+export const LIVE_SAMPLE_MAX_ISSUES = 12;
+
+export interface LiveSampleBlueprint {
+  readonly itemSuffix: string;
+  readonly role: string;
+  readonly issueType: 'Task' | 'Bug' | 'Story';
+  readonly summary: string;
+  readonly description: string;
+  readonly linksToSuffixes: readonly string[];
+}
+
+export const LIVE_SAMPLE_ISSUE_BLUEPRINTS: readonly LiveSampleBlueprint[] = [
+  {
+    itemSuffix: '01',
+    role: 'Changed Connector (Root)',
+    issueType: 'Task',
+    summary: '[Sample Data] Replace Brake Connector BRK-204 with BRK-204B (sample data)',
+    description:
+      'Fictional supplier PCN for sealed 8-pin brake actuator connector BRK-204 superseded by BRK-204B (sample data for PARTSCOPE live testing).',
+    linksToSuffixes: ['02', '03', '06', '09'],
+  },
+  {
+    itemSuffix: '02',
+    role: 'Dependent Harness Assembly',
+    issueType: 'Task',
+    summary: '[Sample Data] Front Chassis Harness Assembly H-410 using BRK-204 (sample data)',
+    description:
+      'Engine-bay sub-harness incorporating connector BRK-204 and routing brake actuation signals across chassis variants (sample data).',
+    linksToSuffixes: ['04', '05', '06'],
+  },
+  {
+    itemSuffix: '03',
+    role: 'Sub-Assembly Housing',
+    issueType: 'Task',
+    summary: '[Sample Data] ABS Controller Housing ASM-112 using BRK-204 (sample data)',
+    description:
+      'Controller mounting housing keyed to BRK-204 retention latch geometry; requires fitment and tolerance review (sample data).',
+    linksToSuffixes: ['07', '08'],
+  },
+  {
+    itemSuffix: '04',
+    role: 'Vehicle Variant (Sedan)',
+    issueType: 'Story',
+    summary: '[Sample Data] Aurelia EV Sedan 2027 MY Vehicle Variant Program (sample data)',
+    description:
+      'Vehicle variant platform consuming front chassis harness H-410 for 2027 model year production release (sample data).',
+    linksToSuffixes: [],
+  },
+  {
+    itemSuffix: '05',
+    role: 'Vehicle Variant (Fleet Van)',
+    issueType: 'Story',
+    summary: '[Sample Data] Meridian Fleet Van 2027 MY Vehicle Variant Program (sample data)',
+    description:
+      'Commercial vehicle variant sharing Braking harness components requiring carry-over engineering review (sample data).',
+    linksToSuffixes: [],
+  },
+  {
+    itemSuffix: '06',
+    role: 'Engineering Specification',
+    issueType: 'Task',
+    summary: '[Sample Data] High-Vibration Ingress Specification SPEC-HV-012 (sample data)',
+    description:
+      'Environmental specification governing thermal shock and IP68 sealing requirements for Braking connectors (sample data).',
+    linksToSuffixes: ['07', '08'],
+  },
+  {
+    itemSuffix: '07',
+    role: 'Validation Procedure',
+    issueType: 'Task',
+    summary: '[Sample Data] Thermal Shock & Vibration Bench Validation Procedure VAL-TH-09 (sample data)',
+    description:
+      'Executed bench qualification procedure covering SPEC-HV-012 thermal cycling for BRK-204 assemblies (sample data).',
+    linksToSuffixes: [],
+  },
+  {
+    itemSuffix: '08',
+    role: 'Missing Verification Item',
+    issueType: 'Task',
+    summary: '[Sample Data] Connector Pin Retention Verification Test Plan VAL-PIN-11 (sample data)',
+    description: 'TBD.',
+    linksToSuffixes: [],
+  },
+  {
+    itemSuffix: '09',
+    role: 'Quality Investigation',
+    issueType: 'Bug',
+    summary: '[Sample Data] Quality Defect Investigation QI-2026-14 Latch Creep (sample data)',
+    description:
+      'Open supplier quality investigation tracking latch retention creep under high-temperature soak (sample data).',
+    linksToSuffixes: ['10'],
+  },
+  {
+    itemSuffix: '10',
+    role: 'Field Service Specification',
+    issueType: 'Task',
+    summary: '[Sample Data] Field Service Harness Repair Specification SPEC-SRV-04 (sample data)',
+    description:
+      'Service procedure specification documenting field connector pin-out compatibility for service depots (sample data).',
+    linksToSuffixes: [],
   },
 ] as const;

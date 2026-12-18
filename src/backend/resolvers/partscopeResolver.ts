@@ -13,6 +13,7 @@ import type {
   RegisterChangeRequest,
   RegisterLiveChangeRequest,
   ScanLiveProjectRequest,
+  SeedLiveSampleDataRequest,
   UpdateProposalProjectRequest,
 } from '../../shared/api';
 import { RovoIntegrationService } from '../../rovo/RovoIntegrationService';
@@ -28,12 +29,14 @@ import { ChangeService } from '../services/ChangeService';
 import { ComponentService } from '../services/ComponentService';
 import type { JiraClient } from '../services/JiraIntegrationService';
 import { LiveProjectService } from '../services/LiveProjectService';
+import { LiveSampleDataService } from '../services/LiveSampleDataService';
 import { RemediationService } from '../services/RemediationService';
 
 export interface PartscopeContainer {
   changeService: ChangeService;
   componentService: ComponentService;
   liveProjectService: LiveProjectService;
+  liveSampleDataService: LiveSampleDataService;
   assessmentService: AssessmentService;
   remediationService: RemediationService;
   rovoService: RovoIntegrationService;
@@ -51,6 +54,7 @@ export function createPartscopeContainer(
 
   const componentService = new ComponentService(graphRepo);
   const liveProjectService = new LiveProjectService(storage, jiraClient);
+  const liveSampleDataService = new LiveSampleDataService(jiraClient);
   const changeService = new ChangeService(
     changeRepo,
     componentService,
@@ -80,6 +84,7 @@ export function createPartscopeContainer(
     changeService,
     componentService,
     liveProjectService,
+    liveSampleDataService,
     assessmentService,
     remediationService,
     rovoService,
@@ -188,6 +193,21 @@ export function createPartscopeHandlers(container: PartscopeContainer) {
           getCallerAccountId(req) || undefined
         );
         return okResponse({ change });
+      } catch (err) {
+        return errorResponse(err);
+      }
+    },
+
+    [RESOLVER_OPERATIONS.SEED_LIVE_SAMPLE_DATA]: async (
+      req: ResolverRequest<SeedLiveSampleDataRequest>
+    ) => {
+      try {
+        const payload = requirePayloadObject(req) as unknown as SeedLiveSampleDataRequest;
+        const result = await container.liveSampleDataService.seedSampleProjectData(
+          payload,
+          getCallerAccountId(req) || undefined
+        );
+        return okResponse(result);
       } catch (err) {
         return errorResponse(err);
       }

@@ -24,6 +24,8 @@ import type {
   RovoContextInvestigation,
   ScanLiveProjectRequest,
   ScanLiveProjectResponse,
+  SeedLiveSampleDataRequest,
+  SeedLiveSampleDataResponse,
   UpdateProposalProjectRequest,
   UpdateProposalProjectResponse,
 } from '../../../shared/api';
@@ -56,6 +58,9 @@ export interface PartscopeService {
   registerLiveChange(
     payload: RegisterLiveChangeRequest
   ): Promise<ApiResponse<RegisterChangeResponse>>;
+  seedLiveSampleData?(
+    payload: SeedLiveSampleDataRequest
+  ): Promise<ApiResponse<SeedLiveSampleDataResponse>>;
   listChanges(): Promise<ApiResponse<ListChangesResponse>>;
   registerChange(
     payload: RegisterChangeRequest

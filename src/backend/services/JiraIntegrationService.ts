@@ -39,15 +39,32 @@ export interface JiraProjectIssuesFetchResult {
   pagesFetched: number;
 }
 
+export interface JiraIssueLinkTypeSummary {
+  id: string;
+  name: string;
+  inward: string;
+  outward: string;
+}
+
 export interface JiraClient {
   createIssue(input: CreateJiraIssueInput): Promise<CreatedJiraIssue>;
-  findIssuesByLabel(projectKey: string, label: string): Promise<JiraIssueMatch[]>;
+  findIssuesByLabel(
+    projectKey: string,
+    label: string,
+    maxResults?: number
+  ): Promise<JiraIssueMatch[]>;
   verifyProject?(projectKey: string): Promise<JiraProjectSummary>;
   listProjects?(maxProjects?: number): Promise<JiraProjectSummary[]>;
   fetchProjectIssuesPaginated?(
     projectKey: string,
     options?: { maxIssues?: number }
   ): Promise<JiraProjectIssuesFetchResult>;
+  listIssueLinkTypes?(): Promise<JiraIssueLinkTypeSummary[]>;
+  createIssueLink?(input: {
+    typeName: string;
+    inwardIssueKey: string;
+    outwardIssueKey: string;
+  }): Promise<void>;
 }
 
 export type JiraResponseHeaders =
@@ -454,14 +471,16 @@ export class JiraIntegrationService implements JiraClient {
    */
   public async findIssuesByLabel(
     projectKey: string,
-    label: string
+    label: string,
+    maxResults: number = SEARCH_MAX_RESULTS
   ): Promise<JiraIssueMatch[]> {
     const validatedProjectKey = validateProjectKey(projectKey);
     const validatedLabel = validateCorrelationLabel(label);
+    const boundedMaxResults = Math.max(1, Math.min(50, Math.floor(maxResults)));
 
     const payload = {
       jql: `project = "${escapeJqlString(validatedProjectKey)}" AND labels = "${escapeJqlString(validatedLabel)}"`,
-      maxResults: SEARCH_MAX_RESULTS,
+      maxResults: boundedMaxResults,
       fields: ['summary', 'labels', 'project'],
     };
 
@@ -685,6 +704,137 @@ export class JiraIntegrationService implements JiraClient {
     }
 
     return { id, key, name };
+  }
+
+  /**
+   * Lists configured Jira issue link types via GET /rest/api/3/issueLinkType.
+   * Returns an empty list if link types are unavailable or disabled (404).
+   */
+  public async listIssueLinkTypes(): Promise<JiraIssueLinkTypeSummary[]> {
+    const response = await this.requestWithRetry(
+      route`/rest/api/3/issueLinkType`,
+      {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+        },
+      },
+      'listing Jira issue link types'
+    );
+
+    if (response.status === 404) {
+      return [];
+    }
+
+    if (!response.ok) {
+      if (response.status === 401 || response.status === 403) {
+        throw new PartscopeError(
+          'PERMISSION_DENIED',
+          `Jira rejected issue link type lookup with HTTP ${response.status}.`
+        );
+      }
+      return [];
+    }
+
+    let parsed: unknown;
+    try {
+      parsed = await response.json();
+    } catch {
+      return [];
+    }
+
+    const rawTypes =
+      parsed &&
+      typeof parsed === 'object' &&
+      Array.isArray((parsed as { issueLinkTypes?: unknown }).issueLinkTypes)
+        ? ((parsed as { issueLinkTypes: unknown[] }).issueLinkTypes)
+        : [];
+
+    const types: JiraIssueLinkTypeSummary[] = [];
+    for (const raw of rawTypes) {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+      const obj = raw as {
+        id?: unknown;
+        name?: unknown;
+        inward?: unknown;
+        outward?: unknown;
+      };
+      const name = typeof obj.name === 'string' ? obj.name.trim() : '';
+      if (!name) continue;
+      types.push({
+        id: typeof obj.id === 'string' ? obj.id : String(obj.id ?? name),
+        name,
+        inward: typeof obj.inward === 'string' ? obj.inward : name,
+        outward: typeof obj.outward === 'string' ? obj.outward : name,
+      });
+    }
+    return types;
+  }
+
+  /**
+   * Creates an issue link via POST /rest/api/3/issueLink with HTTP 429-only retry
+   * (never retries 5xx or network errors on POST).
+   */
+  public async createIssueLink(input: {
+    typeName: string;
+    inwardIssueKey: string;
+    outwardIssueKey: string;
+  }): Promise<void> {
+    const typeName = typeof input?.typeName === 'string' ? input.typeName.trim() : '';
+    const inwardKey =
+      typeof input?.inwardIssueKey === 'string'
+        ? input.inwardIssueKey.trim().toUpperCase()
+        : '';
+    const outwardKey =
+      typeof input?.outwardIssueKey === 'string'
+        ? input.outwardIssueKey.trim().toUpperCase()
+        : '';
+
+    if (!typeName || !inwardKey || !outwardKey) {
+      throw new PartscopeError(
+        'VALIDATION_ERROR',
+        'Issue link creation requires valid typeName, inwardIssueKey, and outwardIssueKey.'
+      );
+    }
+
+    const response = await this.requestWithRetry(
+      route`/rest/api/3/issueLink`,
+      {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          type: { name: typeName },
+          inwardIssue: { key: inwardKey },
+          outwardIssue: { key: outwardKey },
+        }),
+      },
+      'creating Jira issue link',
+      'RATE_LIMIT_ONLY'
+    );
+
+    if (!response.ok) {
+      let bodySnippet = '';
+      try {
+        bodySnippet = sanitizeResponseSnippet(await response.text());
+      } catch {
+        bodySnippet = '';
+      }
+      if (response.status === 401 || response.status === 403) {
+        throw new PartscopeError(
+          'PERMISSION_DENIED',
+          `Jira rejected issue link creation with HTTP ${response.status}.`,
+          { status: response.status, ...(bodySnippet ? { responseSnippet: bodySnippet } : {}) }
+        );
+      }
+      throw new PartscopeError(
+        'JIRA_API_ERROR',
+        `Jira issue link creation failed with HTTP ${response.status}.`,
+        { status: response.status, ...(bodySnippet ? { responseSnippet: bodySnippet } : {}) }
+      );
+    }
   }
 
   /**

@@ -64,6 +64,24 @@ export interface ScanLiveProjectRequest {
   partNumberPattern?: string;
 }
 
+export interface SeedLiveSampleDataRequest {
+  projectKey: string;
+}
+
+export interface SeedLiveSampleDataResponse {
+  project: LiveJiraProjectSummary;
+  correlationLabel: string;
+  alreadyExisted: boolean;
+  createdIssueKeys: string[];
+  reusedIssueKeys: string[];
+  rootIssueKey: string | null;
+  linksCreatedCount: number;
+  linksSkippedCount: number;
+  linkTypeUsed: string | null;
+  warnings: string[];
+  partialFailureError?: string;
+}
+
 export interface ScanLiveProjectResponse {
   project: LiveJiraProjectSummary;
   scannedAt: string;

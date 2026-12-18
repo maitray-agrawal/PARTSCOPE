@@ -9,6 +9,7 @@ import {
   createPartscopeHandlers,
 } from '../../src/backend/resolvers/partscopeResolver';
 import type { JiraClient } from '../../src/backend/services/JiraIntegrationService';
+import type { JiraIssueRecord } from '../../src/engine/LiveJiraGraphBuilder';
 import App from '../../src/frontend/src/App';
 import type { PartscopeService } from '../../src/frontend/src/services';
 import { RESOLVER_OPERATIONS } from '../../src/shared/constants';
@@ -23,13 +24,72 @@ function createLiveBackendHarness(options?: { failScanWith?: 'PERMISSION_DENIED'
   const storage = new InMemoryStorageAdapter();
   const ctx = { accountId: 'acct-live-reviewer' };
 
+  let issueSeq = 9001;
+  const sampleIssuesByProject = new Map<string, JiraIssueRecord[]>();
+
   const jiraClient: JiraClient = {
-    createIssue: async (input) => ({
-      id: '9001',
-      key: `${input.projectKey}-9001`,
-      url: `https://one-atlas-euxm.atlassian.net/browse/${input.projectKey}-9001`,
-    }),
-    findIssuesByLabel: async () => [],
+    createIssue: async (input) => {
+      const num = issueSeq++;
+      const key = `${input.projectKey}-${num}`;
+      const id = String(num);
+      const url = `https://one-atlas-euxm.atlassian.net/browse/${key}`;
+      if (input.labels?.some((l) => l.startsWith('partscope-sample-'))) {
+        const list = sampleIssuesByProject.get(input.projectKey) ?? [];
+        list.push({
+          id,
+          key,
+          summary: input.summary,
+          descriptionText: input.description,
+          issueType: input.issueType,
+          status: 'To Do',
+          statusCategory: 'todo',
+          components: [],
+          labels: input.labels ?? [],
+          fixVersions: [],
+          updated: '2026-12-18T12:00:00.000Z',
+          url,
+          links: [],
+        });
+        sampleIssuesByProject.set(input.projectKey, list);
+      }
+      return { id, key, url };
+    },
+    findIssuesByLabel: async (projectKey, label) => {
+      const list = sampleIssuesByProject.get(projectKey) ?? [];
+      return list
+        .filter((i) => i.labels.includes(label))
+        .map((i) => ({
+          id: i.id,
+          key: i.key,
+          summary: i.summary,
+          projectKey,
+          labels: i.labels,
+          url: i.url,
+        }));
+    },
+    listIssueLinkTypes: async () => [
+      { id: '10000', name: 'Relates', inward: 'relates to', outward: 'relates to' },
+    ],
+    createIssueLink: async (input) => {
+      for (const list of sampleIssuesByProject.values()) {
+        const out = list.find((i) => i.key === input.outwardIssueKey);
+        const inn = list.find((i) => i.key === input.inwardIssueKey);
+        if (out && inn) {
+          out.links.push({
+            typeName: input.typeName,
+            direction: 'outward',
+            linkLabel: 'relates to',
+            targetKey: inn.key,
+          });
+          inn.links.push({
+            typeName: input.typeName,
+            direction: 'inward',
+            linkLabel: 'relates to',
+            targetKey: out.key,
+          });
+        }
+      }
+    },
     listProjects: async () => [
       { id: '1', key: 'PSQA', name: 'PARTSCOPE QA Sandbox' },
       { id: '2', key: 'EMPTY', name: 'Zero Issue Sandbox' },
@@ -40,6 +100,15 @@ function createLiveBackendHarness(options?: { failScanWith?: 'PERMISSION_DENIED'
       name: key === 'EMPTY' ? 'Zero Issue Sandbox' : 'PARTSCOPE QA Sandbox',
     }),
     fetchProjectIssuesPaginated: async (projectKey) => {
+      const seeded = sampleIssuesByProject.get(projectKey);
+      if (seeded && seeded.length > 0) {
+        return {
+          issues: seeded,
+          truncated: false,
+          warnings: [],
+          pagesFetched: 1,
+        };
+      }
       if (options?.failScanWith === 'PERMISSION_DENIED') {
         throw new PartscopeError(
           'PERMISSION_DENIED',
@@ -110,6 +179,8 @@ function createLiveBackendHarness(options?: { failScanWith?: 'PERMISSION_DENIED'
       handlers[RESOLVER_OPERATIONS.LIST_PROJECTS]({ payload: {}, context: ctx }),
     scanLiveProject: (payload) =>
       handlers[RESOLVER_OPERATIONS.SCAN_LIVE_PROJECT]({ payload, context: ctx }),
+    seedLiveSampleData: (payload) =>
+      handlers[RESOLVER_OPERATIONS.SEED_LIVE_SAMPLE_DATA]({ payload, context: ctx }),
     registerLiveChange: (payload) =>
       handlers[RESOLVER_OPERATIONS.REGISTER_LIVE_CHANGE]({ payload, context: ctx }),
     listChanges: () => handlers[RESOLVER_OPERATIONS.LIST_CHANGES](),
@@ -434,5 +505,61 @@ describe('[ui-interaction] Guided LIVE Jira workflow, Impact Summary, and Clicka
     expect(
       screen.queryByRole('button', { name: 'Update Project Key' })
     ).not.toBeInTheDocument();
+  });
+
+  it('requires confirmation dialog before seeding LIVE sample issues, then runs Scan and analyze now', async () => {
+    const user = userEvent.setup();
+    const { service } = createLiveBackendHarness({ failScanWith: 'EMPTY' });
+
+    render(
+      <App
+        service={service}
+        serviceMode="mock"
+        initialDataMode="LIVE"
+        initialScreen="register"
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByLabelText(/Accessible Jira projects/i)).toBeInTheDocument();
+    });
+
+    await user.selectOptions(screen.getByLabelText(/Accessible Jira projects/i), 'EMPTY');
+    await user.click(
+      screen.getByRole('button', { name: /Create sample engineering data/i })
+    );
+
+    // Confirmation dialog must list planned sample issues before writing anything
+    await waitFor(() => {
+      expect(
+        screen.getByText(/Create sample engineering data in EMPTY\?/i)
+      ).toBeInTheDocument();
+    });
+    expect(screen.getByText(/10 sample issues/i)).toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole('button', { name: /Create up to 10 sample issues/i })
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('live-sample-seed-result')).toBeInTheDocument();
+      expect(screen.getByText(/10 sample issues created/i)).toBeInTheDocument();
+      expect(screen.getByText(/EMPTY-9001/i)).toBeInTheDocument();
+    });
+
+    await user.click(
+      screen.getByRole('button', { name: /Scan and analyze now/i })
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/Analysis complete:/i)).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole('button', { name: /Open Impact Explorer/i }));
+    await waitFor(() => {
+      expect(
+        screen.getByRole('region', { name: /Impact summary and review priority/i })
+      ).toBeInTheDocument();
+    });
   });
 });

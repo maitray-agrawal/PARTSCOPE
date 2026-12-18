@@ -45,6 +45,8 @@ export function createForgeService(): PartscopeService {
       safeInvoke((api) => api.scanLiveProject(payload)),
     registerLiveChange: (payload) =>
       safeInvoke((api) => api.registerLiveChange(payload)),
+    seedLiveSampleData: (payload) =>
+      safeInvoke((api) => api.seedLiveSampleData(payload)),
     listChanges: () => safeInvoke((api) => api.listChanges()),
     registerChange: (payload) =>
       safeInvoke((api) => api.registerChange(payload)),
