@@ -108,7 +108,7 @@ body {
 .ps-btn-primary {
   background-color: var(--ps-accent);
   border-color: var(--ps-accent);
-  color: #ffffff;
+  color: var(--ds-text-inverse, #ffffff);
 }
 
 .ps-btn-primary:hover:not(:disabled) {
@@ -335,7 +335,7 @@ body {
   left: -9999px;
   top: 8px;
   background-color: var(--ps-accent);
-  color: #ffffff;
+  color: var(--ds-text-inverse, #ffffff);
   padding: 8px 14px;
   border-radius: 4px;
   font-weight: 700;
@@ -663,7 +663,7 @@ body {
 
 .ps-view-toggle__btn[aria-pressed='true'] {
   background-color: var(--ps-accent);
-  color: #ffffff;
+  color: var(--ds-text-inverse, #ffffff);
 }
 
 .ps-split-layout {
@@ -818,7 +818,7 @@ body {
 
 .ps-mode-switcher__btn[aria-pressed='true'] {
   background-color: var(--ps-accent);
-  color: #ffffff;
+  color: var(--ds-text-inverse, #ffffff);
 }
 
 .ps-stepper {
