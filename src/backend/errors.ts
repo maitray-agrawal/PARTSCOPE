@@ -54,7 +54,7 @@ export function errorResponse<T = never>(err: unknown): ApiResponse<T> {
       ok: false,
       error: {
         code: 'INTERNAL_ERROR',
-        message: err.message,
+        message: 'An unexpected internal error occurred.',
       },
     };
   }
