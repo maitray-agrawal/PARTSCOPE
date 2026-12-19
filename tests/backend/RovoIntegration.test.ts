@@ -368,12 +368,9 @@ describe('Rovo Read-Only Integration & Privacy', () => {
 
     for (const badPayload of [
       null,
-      undefined,
       [],
       true,
       Number.NaN,
-      {},
-      { changeId: '   ' },
       { changeId: 'X'.repeat(200) },
       { inputs: 'not-an-object' },
     ]) {
@@ -382,6 +379,15 @@ describe('Rovo Read-Only Integration & Privacy', () => {
       expect(errRes.error?.code).toBe('VALIDATION_ERROR');
       expect(errRes.error?.message).toContain('EC-P204-P204B');
       expect(errRes.error?.message).not.toMatch(/TypeError|at\s+\w+\s+\(/);
+    }
+
+    // Empty / omitted / whitespace / 'latest' resolves most recent existing analyzed change
+    for (const latestShape of [undefined, {}, { changeId: '   ' }, { changeId: 'latest' }]) {
+      const latestRes = (await handlers.getAssessment(
+        latestShape
+      )) as ApiResponse<RovoContextInvestigation>;
+      expect(latestRes.ok).toBe(true);
+      expect(latestRes.data?.changeId).toBe(change.id);
     }
 
     const badEvType = (await handlers.getEvidence({
@@ -906,5 +912,159 @@ describe('Rovo Read-Only Integration & Privacy', () => {
     expect(safeErr.error?.code).toBe('INTERNAL_ERROR');
     expect(safeErr.error?.message).not.toContain('SECRET_TOKEN_OR_STACK');
     expect(safeErr.error?.message).toContain('read-only lookup');
+  });
+
+  it('Phase 2.3: resolves bare project key, part number, downstream issue key, and latest/empty across all 3 Rovo actions with friendly empty guidance', async () => {
+    // 1. Empty store + 'latest' / empty identifier -> friendly NOT_FOUND guidance (0 Jira/storage writes)
+    let setCalls = 0;
+    let jiraCalls = 0;
+    const emptyStorage = new InMemoryStorageAdapter();
+    const guardedStorage: StorageAdapter = {
+      get: emptyStorage.get.bind(emptyStorage),
+      set: async (k, v) => {
+        setCalls += 1;
+        return emptyStorage.set(k, v);
+      },
+      delete: emptyStorage.delete.bind(emptyStorage),
+      queryPrefix: emptyStorage.queryPrefix.bind(emptyStorage),
+      transact: async (ops) => {
+        setCalls += 1;
+        return emptyStorage.transact(ops);
+      },
+    };
+    const trackedJira = {
+      ...unusedJira,
+      verifyProject: async (k: string) => {
+        jiraCalls += 1;
+        return { id: '1', key: k, name: k };
+      },
+      fetchProjectIssuesPaginated: async () => {
+        jiraCalls += 1;
+        return { issues: [], truncated: false, warnings: [], pagesFetched: 0 };
+      },
+    };
+    const emptyContainer = createPartscopeContainer(guardedStorage, trackedJira);
+    const emptyUnified = createRovoActionHandler(emptyContainer.rovoService);
+
+    for (const actionKey of [
+      'get-assessment-context',
+      'get-evidence-details',
+      'get-remediation-summary',
+    ] as const) {
+      for (const emptyInput of [{}, { changeId: 'latest' }, '   ']) {
+        const res = (await emptyUnified(emptyInput, { actionKey })) as ApiResponse<unknown>;
+        expect(res.ok).toBe(false);
+        expect(res.error?.code).toBe('NOT_FOUND');
+        expect(res.error?.message).toContain('No analysis yet');
+        expect(res.error?.message).toContain('EC-P204-P204B');
+      }
+    }
+    // Part number P-204 cold-start stays zero-write & zero-Jira-calls
+    const coldPart = (await emptyUnified(
+      { changeId: 'P-204' },
+      { actionKey: 'get-assessment-context' }
+    )) as ApiResponse<RovoContextInvestigation>;
+    expect(coldPart.ok).toBe(true);
+    expect(coldPart.data?.mode).toBe('DEMO');
+    expect(setCalls).toBe(0);
+    expect(jiraCalls).toBe(0);
+
+    // 2. Populated LIVE Jira workspace: resolve (a) PSQA project key, (b) BRK-204 part, (c) PSQA-11 downstream issue key, (d) latest/empty
+    const liveStorage = new InMemoryStorageAdapter();
+    const liveJira = {
+      ...unusedJira,
+      verifyProject: async (k: string) => ({ id: '10', key: k, name: 'PSQA Sandbox' }),
+      fetchProjectIssuesPaginated: async () => ({
+        issues: [
+          {
+            id: '101',
+            key: 'PSQA-10',
+            summary: 'Brake Caliper Connector BRK-204',
+            descriptionText: 'Primary braking connector assembly.',
+            issueType: 'Task',
+            status: 'In Progress',
+            statusCategory: 'indeterminate',
+            components: ['Braking'],
+            labels: ['brake'],
+            fixVersions: [],
+            updated: '2026-12-18T10:00:00.000Z',
+            url: 'https://one-atlas-euxm.atlassian.net/browse/PSQA-10',
+            links: [
+              {
+                typeName: 'Blocks',
+                direction: 'outward' as const,
+                linkLabel: 'blocks',
+                targetKey: 'PSQA-11',
+              },
+            ],
+          },
+          {
+            id: '102',
+            key: 'PSQA-11',
+            summary: 'Aurelia Sedan Bench DVP Procedure',
+            descriptionText: 'TBD.',
+            issueType: 'Task',
+            status: 'To Do',
+            statusCategory: 'new',
+            components: ['Braking'],
+            labels: [],
+            fixVersions: [],
+            updated: '2026-12-18T10:00:00.000Z',
+            url: 'https://one-atlas-euxm.atlassian.net/browse/PSQA-11',
+            links: [],
+          },
+        ],
+        truncated: false,
+        warnings: [],
+        pagesFetched: 1,
+      }),
+    };
+    const liveContainer = createPartscopeContainer(liveStorage, liveJira);
+    const liveChange = await liveContainer.changeService.registerLiveChange(
+      {
+        projectKey: 'PSQA',
+        changeReference: 'PCN-PSQA-204',
+        supplier: 'Apex',
+        oldComponentId: 'PSQA-10',
+        proposedComponentId: 'BRK-204B',
+        summary: 'Sample PSQA BRK-204 change',
+      },
+      'acct-rovo-test'
+    );
+    await liveContainer.assessmentService.analyzeChange(liveChange.id, 'acct-rovo-test');
+
+    const liveUnified = createRovoActionHandler(liveContainer.rovoService);
+    const queries = [
+      { label: 'project key PSQA', input: { projectKey: 'psqa' } },
+      { label: 'bare project key string', input: 'PSQA' },
+      { label: 'part/root key PSQA-10', input: { changeId: 'PSQA-10' } },
+      { label: 'downstream issue key PSQA-11', input: { changeId: 'PSQA-11' } },
+      { label: 'latest keyword', input: { changeId: 'latest' } },
+      { label: 'no identifier', input: {} },
+    ];
+
+    for (const q of queries) {
+      const ctxRes = (await liveUnified(q.input, {
+        actionKey: 'get-assessment-context',
+      })) as ApiResponse<RovoContextInvestigation>;
+      expect(ctxRes.ok, `Context failed for ${q.label}`).toBe(true);
+      expect(ctxRes.data?.changeId).toBe(liveChange.id);
+      expect(Object.keys(ctxRes.data!)[0]).toBe('summary');
+      expect(ctxRes.data?.projectKey).toBe('PSQA');
+
+      const evRes = (await liveUnified(q.input, {
+        actionKey: 'get-evidence-details',
+      })) as ApiResponse<RovoEvidenceActionResponse>;
+      expect(evRes.ok, `Evidence failed for ${q.label}`).toBe(true);
+      expect(evRes.data?.changeId).toBe(liveChange.id);
+      expect(Object.keys(evRes.data!)[0]).toBe('summary');
+
+      const remRes = (await liveUnified(q.input, {
+        actionKey: 'get-remediation-summary',
+      })) as ApiResponse<RovoRemediationActionResponse>;
+      expect(remRes.ok, `Remediation failed for ${q.label}`).toBe(true);
+      expect(remRes.data?.changeId).toBe(liveChange.id);
+      expect(Object.keys(remRes.data!)[0]).toBe('summary');
+    }
   });
 });

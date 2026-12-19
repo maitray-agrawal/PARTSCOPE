@@ -21,6 +21,8 @@ export interface RovoActionPayload {
   change?: unknown;
   partId?: unknown;
   componentId?: unknown;
+  projectKey?: unknown;
+  project?: unknown;
   query?: unknown;
   evidenceId?: unknown;
   evidence_id?: unknown;
@@ -53,10 +55,14 @@ function unwrapPayloadObject(payload: unknown, depth = 0): RovoActionPayload {
     throw new PartscopeError('VALIDATION_ERROR', FRIENDLY_ROVO_INPUT_GUIDANCE);
   }
 
+  if (payload === undefined) {
+    return {};
+  }
+
   if (typeof payload === 'string') {
     const trimmed = payload.trim();
     if (!trimmed) {
-      throw new PartscopeError('VALIDATION_ERROR', FRIENDLY_ROVO_INPUT_GUIDANCE);
+      return { changeId: 'LATEST' };
     }
     const parsedObj = tryParseJsonRecord(trimmed);
     if (parsedObj) {
@@ -120,6 +126,8 @@ function resolveActionInputs(payload: unknown): {
     obj.change ??
     obj.partId ??
     obj.componentId ??
+    obj.projectKey ??
+    obj.project ??
     obj.query;
 
   const rawEvidenceId = obj.evidenceId ?? obj.evidence_id ?? obj.evidence;
@@ -131,7 +139,9 @@ function extractChangeId(payload: unknown): string {
   const { rawChangeId } = resolveActionInputs(payload);
 
   let normalized = '';
-  if (typeof rawChangeId === 'string') {
+  if (rawChangeId === undefined || rawChangeId === null) {
+    return 'LATEST';
+  } else if (typeof rawChangeId === 'string') {
     normalized = rawChangeId.trim();
   } else if (typeof rawChangeId === 'number' && Number.isFinite(rawChangeId)) {
     normalized = String(rawChangeId);
@@ -139,8 +149,8 @@ function extractChangeId(payload: unknown): string {
     throw new PartscopeError('VALIDATION_ERROR', FRIENDLY_ROVO_INPUT_GUIDANCE);
   }
 
-  if (!normalized) {
-    throw new PartscopeError('VALIDATION_ERROR', FRIENDLY_ROVO_INPUT_GUIDANCE);
+  if (!normalized || /^(latest|most\s+recent|recent|current)$/i.test(normalized)) {
+    return 'LATEST';
   }
 
   if (normalized.length > MAX_ID_LENGTH) {

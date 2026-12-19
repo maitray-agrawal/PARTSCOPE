@@ -425,9 +425,15 @@ export function createPartscopeHandlers(container: PartscopeContainer) {
     ) => {
       try {
         const payload = requirePayloadObject(req);
-        const investigation = await container.rovoService.getAssessmentContext(
-          payload.changeId as string
-        );
+        const rawId =
+          typeof payload.changeId === 'string' ? payload.changeId.trim() : '';
+        if (!rawId) {
+          throw new PartscopeError(
+            'VALIDATION_ERROR',
+            'Valid changeId is required.'
+          );
+        }
+        const investigation = await container.rovoService.getAssessmentContext(rawId);
         if (investigation.mode === 'LIVE' && investigation.projectKey) {
           await container.liveProjectService.verifyProjectAccess(
             investigation.projectKey

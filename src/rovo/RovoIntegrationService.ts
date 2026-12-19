@@ -235,15 +235,21 @@ export class RovoIntegrationService {
   private async resolveAnalyzedAssessment(queryRaw: string): Promise<{
     assessment: Assessment;
     computedOnDemand: boolean;
+    resolutionNotes?: string[];
   }> {
     const query = typeof queryRaw === 'string' ? queryRaw.trim() : '';
-    if (!query || query.length > 128) {
+    if (query.length > 128) {
       throw new PartscopeError('VALIDATION_ERROR', 'Valid changeId is required.');
     }
 
-    const direct = await this.assessmentService.findAssessmentOptional(query);
-    if (direct) {
-      return { assessment: direct, computedOnDemand: false };
+    const isLatestRequest =
+      !query || /^(latest|most\s+recent|recent|current)$/i.test(query);
+
+    if (!isLatestRequest) {
+      const direct = await this.assessmentService.findAssessmentOptional(query);
+      if (direct) {
+        return { assessment: direct, computedOnDemand: false };
+      }
     }
 
     const allChanges = this.changeService ? await this.changeService.listChanges() : [];
@@ -259,6 +265,47 @@ export class RovoIntegrationService {
       );
       return pairs;
     };
+
+    const sortNewestFirst = <
+      T extends { change: EngineeringChange; assessment?: Assessment }
+    >(
+      items: T[]
+    ): T[] =>
+      [...items].sort((a, b) => {
+        const aTime = a.assessment?.analyzedAt ?? a.change.updatedAt ?? a.change.createdAt;
+        const bTime = b.assessment?.analyzedAt ?? b.change.updatedAt ?? b.change.createdAt;
+        const cmp = bTime.localeCompare(aTime);
+        return cmp !== 0 ? cmp : b.change.id.localeCompare(a.change.id);
+      });
+
+    if (isLatestRequest) {
+      const allResolved = sortNewestFirst(
+        (await findMatchedWithAssessments(allChanges)).filter((r) => Boolean(r.assessment))
+      );
+      if (allResolved.length >= 1 && allResolved[0].assessment) {
+        const others = allResolved.slice(1, 5).map((r) => r.change.id);
+        return {
+          assessment: allResolved[0].assessment,
+          computedOnDemand: false,
+          ...(others.length > 0
+            ? {
+                resolutionNotes: [
+                  `Resolved most recent analyzed change "${allResolved[0].change.id}". Other analyzed IDs: ${others.join(', ')}.`,
+                ],
+              }
+            : {}),
+        };
+      }
+      throw new PartscopeError(
+        'NOT_FOUND',
+        'No analysis yet — open PARTSCOPE and run the DEMO analysis or scan a Jira project first, or ask about "EC-P204-P204B" / "P-204" for the built-in DEMO example.',
+        {
+          status: 'NO_ANALYSIS_YET',
+          requestedChangeId: query || 'LATEST',
+          availableChangeIds: [],
+        }
+      );
+    }
 
     // Tier 1: Compact normalized ID match (e.g. EC-P204-P204B <-> EC-P-204-P-204B)
     const idAliasCandidates = allChanges.filter(
@@ -314,6 +361,66 @@ export class RovoIntegrationService {
       }
     }
 
+    // Tier 2b: Bare Jira project key (e.g. "PSQA") -> latest analyzed change for that project
+    const projectCandidates = allChanges.filter(
+      (c) => (c.projectKey ?? '').toUpperCase() === upperQuery
+    );
+    if (projectCandidates.length > 0) {
+      const projectAnalyzed = sortNewestFirst(
+        (await findMatchedWithAssessments(projectCandidates)).filter((r) =>
+          Boolean(r.assessment)
+        )
+      );
+      if (projectAnalyzed.length >= 1 && projectAnalyzed[0].assessment) {
+        const others = projectAnalyzed.slice(1, 5).map((r) => r.change.id);
+        return {
+          assessment: projectAnalyzed[0].assessment,
+          computedOnDemand: false,
+          ...(others.length > 0
+            ? {
+                resolutionNotes: [
+                  `Project "${upperQuery}" has ${projectAnalyzed.length} analyzed change(s); showing most recent "${projectAnalyzed[0].change.id}". Other IDs: ${others.join(', ')}.`,
+                ],
+              }
+            : {}),
+        };
+      }
+    }
+
+    // Tier 2c: Jira issue key or downstream impacted part/node code inside persisted assessments
+    const allAnalyzed = sortNewestFirst(
+      (await findMatchedWithAssessments(allChanges)).filter((r) =>
+        Boolean(r.assessment)
+      )
+    );
+    const findingMatches = allAnalyzed.filter((pair) => {
+      const asm = pair.assessment!;
+      if (
+        asm.rootComponentId.toUpperCase() === upperQuery ||
+        normalizeCompactIdentifier(asm.rootComponentId) === compactQuery
+      ) {
+        return true;
+      }
+      return asm.findings.some(
+        (f) =>
+          f.node.id.toUpperCase() === upperQuery ||
+          f.node.code.toUpperCase() === upperQuery ||
+          String(f.node.metadata?.jiraKey ?? '').toUpperCase() === upperQuery
+      );
+    });
+    if (findingMatches.length === 1 && findingMatches[0].assessment) {
+      return { assessment: findingMatches[0].assessment, computedOnDemand: false };
+    }
+    if (findingMatches.length > 1) {
+      throw new PartscopeError(
+        'CONFLICT',
+        `Issue/part key "${query}" appears in ${findingMatches.length} analyzed changes (${findingMatches
+          .map((m) => m.change.id)
+          .join(', ')}). Specify the exact Change ID.`,
+        { matchingChangeIds: findingMatches.map((m) => m.change.id) }
+      );
+    }
+
     // Tier 3 (Cold-Start DEMO): If no saved assessment exists and request matches bundled
     // canonical DEMO identifiers / manifest conversation starters, compute read-only in memory.
     const demoColdMatch = matchCanonicalDemoColdStart(query);
@@ -326,10 +433,7 @@ export class RovoIntegrationService {
       return { assessment, computedOnDemand: true };
     }
 
-    const availablePairs = await findMatchedWithAssessments(allChanges.slice(0, 10));
-    const availableAnalyzedIds = availablePairs
-      .filter((p) => Boolean(p.assessment))
-      .map((p) => p.change.id);
+    const availableAnalyzedIds = allAnalyzed.slice(0, 10).map((p) => p.change.id);
 
     throw new PartscopeError(
       'NOT_FOUND',
@@ -355,7 +459,8 @@ export class RovoIntegrationService {
     return this.buildInvestigation(
       resolved.assessment,
       proposal,
-      resolved.computedOnDemand
+      resolved.computedOnDemand,
+      resolved.resolutionNotes
     );
   }
 
@@ -371,7 +476,7 @@ export class RovoIntegrationService {
       : resolvedAssessment.evidence;
     const gapSummary = this.assessmentService.summarizeEvidenceRecords(matchingEvidence);
 
-    const warnings: string[] = [];
+    const warnings: string[] = [...(resolved.resolutionNotes ?? [])];
     if (resolved.computedOnDemand) {
       warnings.push(
         'Computed on request from the bundled canonical DEMO dataset (not saved to workspace storage). Open PARTSCOPE in Jira to save an assessment or scan a live Jira project.'
@@ -474,7 +579,8 @@ export class RovoIntegrationService {
   private buildInvestigation(
     assessment: Assessment,
     proposal: RemediationProposal | undefined,
-    computedOnDemand = false
+    computedOnDemand = false,
+    resolutionNotes: string[] = []
   ): RovoContextInvestigation {
     const { byClassification } = assessment.summaryCounts;
     const mode: AnalysisDataMode = assessment.mode ?? 'DEMO';
@@ -589,7 +695,7 @@ export class RovoIntegrationService {
         evidenceGaps,
         evidenceSources,
         dependencyPaths,
-        assessmentWarnings: [...assessment.warnings].slice(0, itemLimit),
+        assessmentWarnings: [...resolutionNotes, ...assessment.warnings].slice(0, itemLimit),
         remediationSummary: toRovoRemediationSummary(proposal),
         truncated,
         totalAvailableCount,
