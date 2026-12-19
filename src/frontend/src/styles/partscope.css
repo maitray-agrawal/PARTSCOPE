@@ -673,7 +673,14 @@ body {
   align-items: start;
 }
 
+.ps-split-layout > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
 .ps-graph-wrap {
+  min-width: 0;
+  max-width: 100%;
   overflow-x: auto;
   border: 1px solid var(--ps-border);
   border-radius: var(--ps-radius);
@@ -759,7 +766,7 @@ body {
 .ps-detail-panel__kv {
   margin: 0;
   display: grid;
-  grid-template-columns: auto 1fr;
+  grid-template-columns: auto minmax(0, 1fr);
   gap: 6px 12px;
   font-size: 13px;
 }
@@ -771,11 +778,12 @@ body {
 
 .ps-detail-panel__kv dd {
   margin: 0;
+  overflow-wrap: anywhere;
 }
 
 @media (max-width: 960px) {
   .ps-split-layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -981,6 +989,6 @@ body {
 
 @media (max-width: 720px) {
   .ps-stepper {
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
