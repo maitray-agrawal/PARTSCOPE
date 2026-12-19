@@ -29,7 +29,7 @@ PARTSCOPE runs inside Jira Cloud (`jira:globalPage` and `jira:projectPage`) usin
    - Surfaces ranked human review priorities (**Impact Summary**) and serves priority-bounded (`<= 250 KB`, top `40` items inside Forge's `5 MB` Rovo limit) LIVE findings, URLs, and starter alias lookups (`EC-P204-P204B` ↔ `EC-P-204-P-204B`) through the three read-only Rovo `GET` actions.
 
 2. **`DEMO (Seeded Data)` Mode *(always clearly badged `DEMO`)*:**
-   - Bundles the schema-validated synthetic dataset `partscope-p204-external-v1` (`12` nodes on `main`; `11` nodes in Production `v2.0.0`) so reviewers can immediately reproduce `P-204 → P-204B` (`8` findings, `4` evidence gaps including `EV-UNRESOLVED-701`) and `P-999 → P-999B` (`0`-impact check) without creating Jira tickets first.
+   - Bundles the schema-validated synthetic dataset `partscope-p204-external-v1` (`12` nodes) so reviewers can immediately reproduce `P-204 → P-204B` (`8` findings, `4` evidence gaps including `EV-UNRESOLVED-701`) and `P-999 → P-999B` (`0`-impact check) without creating Jira tickets first.
 
 **Non-negotiable engineering boundaries:**
 - Does **not** automatically approve engineering substitutions or certify vehicle safety.
@@ -92,7 +92,7 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for deep technical boundaries
   - **`9`** graph nodes (`COMP-P-204` root + **`8`** downstream findings), **`8`** traversed edges
   - Classifications: **`6 CONFIRMED`**, **`1 POTENTIAL`** (`VAR-FLEET-VAN` / `VAR-VAN-C2`), **`1 UNKNOWN`** (`QI-2026-07`)
   - Evidence provenance across findings: **`18`** finding-evidence links, **`4`** non-current evidence records (**`1 OUTDATED`** `EV-OLD-301`, **`2 MISSING`** `EV-MISSING-501` & synthesized `EV-UNRESOLVED-701`, **`1 CONFLICTING`** `EV-CONFLICT-401` conflicting with `EV-SPEC-201`)
-  - **No-impact boundary case (`P-999 → P-999B`):** **`0`** downstream findings — verified consistently across [`data/fixtures/p204-change-dataset.json`](data/fixtures/p204-change-dataset.json) (production runtime fallback), `SYNTHETIC_SEED_DATASET`, and `MOCK_DEPENDENCY_DATASET` *(frozen `v2.0.0` baseline `57fc8cf2` omitted `COMP-P-999B` prior to release-candidate reconciliation)*.
+  - **No-impact boundary case (`P-999 → P-999B`):** **`0`** downstream findings — verified consistently across [`data/fixtures/p204-change-dataset.json`](data/fixtures/p204-change-dataset.json) (production runtime fallback), `SYNTHETIC_SEED_DATASET`, and `MOCK_DEPENDENCY_DATASET`.
 
 ---
 
@@ -164,15 +164,15 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) and [`docs/KNOWN_ISSUES.md`](
 
 ## 8. Testing & Quality Snapshot
 
-Release state and verification separation across **deployed Production `v2.0.0` (`57fc8cf2`)** and **integrated release candidate `main`**:
+Release state and verification separation across **deployed Production `v2.1.0` (`a0e4f16`)** and **latest `main`**:
 
 | Scope | Outcome | Details |
 |---|---|---|
-| **Release Candidate (`main`)** | PASS (Local) | Automated/mocked suite on Node.js `24.22.1`: `typecheck`, `typecheck:ui`, `lint`, `npm test` (**39 files · 201 passed · 0 failed · 0 skipped** — mocked Jira HTTP / `InMemoryStorageAdapter` / jsdom), and `npm run build` |
-| **Forge Development** | **`v2.17.0` Deployed (`03985f0`)** | Deployed on `development` (`Runs on Atlassian` eligible; installed on `one-atlas-euxm.atlassian.net`; two-user live runtime check pending) |
-| **GitHub Actions CI (`main`)** | PASS (Run `50473346751`) | Verified `main` CI (`03985f0`): `Typecheck, Lint, Test & Build` succeeded (`completed/success`) |
+| **Release Candidate (`main`)** | PASS (Local) | Automated/mocked suite on Node.js `24.22.1`: `typecheck`, `typecheck:ui`, `lint`, `npm test` (**42 files · 212 passed · 0 failed · 0 skipped** — mocked Jira HTTP / `InMemoryStorageAdapter` / jsdom), and `npm run build` |
+| **Forge Development** | **`v2.18.0` Deployed (`a0e4f16`)** | Deployed on `development` (`Runs on Atlassian` eligible; installed on `one-atlas-euxm.atlassian.net`; two-user live runtime check pending) |
+| **GitHub Actions CI (`main`)** | PASS (Run `50478985030`) | Verified `main` CI (`d06952f`): `Typecheck, Lint, Test & Build` succeeded (`completed/success`); prior `a0e4f16` passed on Run `50473945631` |
 | **Local Forge Manifest Validation** | PASS | `forge lint -e development` (`@forge/cli@16.1.0`) — `No issues found.` (Forge runtime in [`manifest.yml`](manifest.yml) is `nodejs22.x`; `manifest.yml` untouched since `c76e71e`) |
-| **Forge Production (`2.0.0`)** | **`2.0.0` LIVE** | Signed release from protected baseline `57fc8cf2a6958b0ebcbe0af844935e16467e2119` (`11`-node `DEMO` workflow; untouched until explicit promotion). *Merging code to GitHub never auto-deploys to Forge.* |
+| **Forge Production (`2.1.0`)** | **`2.1.0` DEPLOYED** | Deployed `2026-12-19T10:41:15Z` from `a0e4f16` (`Runs on Atlassian` eligible; no installations yet in `production`). *Merging code to GitHub never auto-deploys to Forge.* |
 
 See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) and [`docs/KNOWN_ISSUES.md`](docs/KNOWN_ISSUES.md) for full architecture contracts and known limitations.
 
@@ -199,7 +199,7 @@ All captures show genuine Atlassian Jira Cloud & Forge sessions:
 - **Live Jira Scan Scope & Part-Number Matching (`F-10`):** Live Jira scanning caps paginated reads at `500` issues by default (`1,000` configurable max) and compacts persisted assessments above `180 KiB` (with an explicit warning) to stay safely below Forge KVS's official `240 KiB` per-value limit while preserving full `summaryCounts` and top risk-ranked items. `DEFAULT_PART_NUMBER_REGEX` currently matches uppercase ASCII hyphenated/alphanumeric part codes (`[A-Z0-9-]`); non-ASCII Unicode characters or slash/underscore delimiters in unlinked issue text require explicit Jira `issuelinks` or manual regex configuration (`F-10` deferred). Heuristic `POTENTIAL` links always require human engineering verification.
 - **Rovo Payload Bounding & Cold-Start Scope:** Rovo actions are strictly bounded to `<= 250 KB` (top `40` risk-ranked items, reporting `truncated` and `totalAvailableCount`), safely below Forge's `5 MB` Rovo action payload ceiling. Canonical `DEMO` (`P-204 → P-204B`) queries work read-only on cold start without prior UI registration; scanning `LIVE` Jira projects must still be initiated inside PARTSCOPE first. *(Note: an earlier mocked 1,000-issue stress probe observed `3.77 MB` only because the test harness bypassed `JiraIntegrationService`'s default `500`-issue cap prior to introducing response bounding.)*
 - **No Direct External PLM/ERP Connector (`KI-05`):** Live data comes from Jira Cloud REST API v3; offline BOMs/PLM feeds are not directly integrated in this release (`KI-07` in [`docs/KNOWN_ISSUES.md`](docs/KNOWN_ISSUES.md) covers concurrent Jira JQL indexing races on parallel task creation).
-- **Deployed Production (`v2.0.0`) vs. Release Candidate (`main`):** Production `v2.0.0` (`57fc8cf2`) serves the `11`-node synthetic `DEMO` workflow (`P-204 → P-204B`) and still pre-fills `PART` in Decision Room; `LIVE Jira Project` mode, caller-scoped caching, fail-closed Rovo/resolver project + `rootIssueKey` + `bulkfetch` issue-level + remediation authorization, neutral `ASSOCIATED_WITH` generic link semantics, heuristic LIVE evidence labeling, cold-start Rovo `DEMO` queries, confirmation-gated live sample data seeding (`LiveSampleDataService.ts`), KVS compaction, `escapeJqlString`, ReDoS/URL/error/prompt hardening, a11y/responsive/dark-theme fixes, and the 4-step guided UI live on `main` and Development `v2.17.0`.
+- **Deployed Production (`v2.1.0`) vs. Latest `main`:** Production `v2.1.0` (`2026-12-19T10:41:15Z`, from `a0e4f16`, no installations yet) and Development `v2.18.0` include the `12`-node `DEMO` workflow, `LIVE Jira Project` mode, caller-scoped caching, fail-closed Rovo/resolver project + `rootIssueKey` + `bulkfetch`/per-key GET fallback visibility authorization, neutral `ASSOCIATED_WITH` generic link semantics, heuristic LIVE evidence labeling, cold-start Rovo `DEMO` queries, confirmation-gated live sample data seeding (`LiveSampleDataService.ts`), KVS compaction, `escapeJqlString`, ReDoS/URL/error/prompt hardening, a11y/responsive/dark-theme fixes, and the 4-step guided UI. Subsequent hardening on `main` (mutation auth/redaction, explicit unmapped-record policy, visibility per-request timeouts, honest LIVE `CONFIRMED` wording) awaits promotion.
 
 All additional limitations, deferred post-hackathon items, and deployment notes are documented transparently in [`docs/KNOWN_ISSUES.md`](docs/KNOWN_ISSUES.md).
 
@@ -240,7 +240,7 @@ PARTSCOPE/
 - **Human-Controlled Approval:** `recordRemediationDecision` records the authenticated Forge `context.accountId` in KVS; payloads spoofing `accountId`, `approved`, `approvedBy`, `status`, `tasks`, or `targetProjectKey` are rejected with `VALIDATION_ERROR`.
 - **Two-Stage Jira Confirmation:** Approving tasks (`APPROVED`) creates **zero** Jira issues. Issue creation runs only via `createRemediation` after a second confirmation dialog and requires `proposal.approvedBy === callerAccountId`.
 - **Rovo Read-Only Guarantee:** Rovo manifest actions declare `actionVerb: GET`, expose zero mutation tools, strip reviewer `accountId` strings, and enforce Forge's 5 MB payload guard.
-- **Runs on Atlassian Eligibility:** Production `2.0.0` passed `forge eligibility -e production`.
+- **Runs on Atlassian Eligibility:** Production `2.1.0` passed `forge eligibility -e production`.
 
 ---
 
