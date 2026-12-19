@@ -67,7 +67,7 @@ export interface JiraClient {
   listProjects?(maxProjects?: number): Promise<JiraProjectSummary[]>;
   fetchProjectIssuesPaginated?(
     projectKey: string,
-    options?: { maxIssues?: number }
+    options?: { maxIssues?: number; deadlineMs?: number; nowFn?: () => number }
   ): Promise<JiraProjectIssuesFetchResult>;
   listIssueLinkTypes?(): Promise<JiraIssueLinkTypeSummary[]>;
   createIssueLink?(input: {
@@ -1090,7 +1090,7 @@ export class JiraIntegrationService implements JiraClient {
    */
   public async fetchProjectIssuesPaginated(
     projectKey: string,
-    options?: { maxIssues?: number }
+    options?: { maxIssues?: number; deadlineMs?: number; nowFn?: () => number }
   ): Promise<JiraProjectIssuesFetchResult> {
     const validatedProjectKey = validateProjectKey(projectKey);
     const maxIssues = Math.max(
@@ -1100,6 +1100,8 @@ export class JiraIntegrationService implements JiraClient {
         Math.floor(options?.maxIssues ?? DEFAULT_MAX_LIVE_ISSUES)
       )
     );
+    const nowFn = options?.nowFn ?? (() => Date.now());
+    const deadlineMs = options?.deadlineMs;
 
     const issues: JiraIssueRecord[] = [];
     const seenKeys = new Set<string>();
@@ -1109,6 +1111,14 @@ export class JiraIntegrationService implements JiraClient {
     let truncated = false;
 
     while (issues.length < maxIssues) {
+      if (deadlineMs !== undefined && nowFn() >= deadlineMs) {
+        truncated = true;
+        warnings.push(
+          `Stopped scanning "${validatedProjectKey}" early after ${pagesFetched} page(s) to stay within Forge's 25s execution time budget; showing ${issues.length} partial issue(s).`
+        );
+        break;
+      }
+
       const remaining = maxIssues - issues.length;
       const pageMaxResults = Math.min(LIVE_ISSUE_PAGE_SIZE, remaining);
 

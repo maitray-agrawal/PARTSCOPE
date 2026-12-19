@@ -5,6 +5,7 @@ import type {
 import {
   LIVE_SAMPLE_ISSUE_BLUEPRINTS,
   LIVE_SAMPLE_MAX_ISSUES,
+  SAFE_OPERATION_TIME_BUDGET_MS,
   type LiveSampleBlueprint,
 } from '../../shared/constants';
 import { PartscopeError } from '../errors';
@@ -90,6 +91,7 @@ export class LiveSampleDataService {
     private readonly blueprints: readonly LiveSampleBlueprint[] = LIVE_SAMPLE_ISSUE_BLUEPRINTS,
     private readonly options?: {
       nowFn?: () => number;
+      timeBudgetMs?: number;
     }
   ) {}
 
@@ -101,6 +103,8 @@ export class LiveSampleDataService {
     request: SeedLiveSampleDataRequest,
     callerAccountId?: string
   ): Promise<SeedLiveSampleDataResponse> {
+    const timeBudgetMs = this.options?.timeBudgetMs ?? SAFE_OPERATION_TIME_BUDGET_MS;
+    const deadlineMs = this.nowMs() + timeBudgetMs;
     if (!callerAccountId || !callerAccountId.trim()) {
       throw new PartscopeError(
         'PERMISSION_DENIED',
@@ -273,6 +277,13 @@ export class LiveSampleDataService {
         if (keyBySuffix.has(bp.itemSuffix)) {
           continue;
         }
+        if (this.nowMs() >= deadlineMs) {
+          const budgetWarning =
+            `Stopped creating sample data early to stay within Forge's 25s execution time budget (${createdIssueKeys.length} issue(s) created so far; re-run to resume remaining items).`;
+          warnings.push(budgetWarning);
+          partialFailureError = budgetWarning;
+          break;
+        }
         if (createdIssueKeys.length + reusedIssueKeys.length >= LIVE_SAMPLE_MAX_ISSUES) {
           warnings.push(
             `Reached strict ${LIVE_SAMPLE_MAX_ISSUES}-issue sample cap; omitted remaining sample blueprints.`
@@ -360,6 +371,14 @@ export class LiveSampleDataService {
         } else {
           linkTypeUsed = preferred.name;
           for (const edge of plannedLinks) {
+            if (this.nowMs() >= deadlineMs) {
+              const remaining = plannedLinks.length - linksCreatedCount - linksSkippedCount;
+              linksSkippedCount += Math.max(0, remaining);
+              warnings.push(
+                `Stopped creating issue links early to stay within Forge's 25s time budget (${linksCreatedCount} created, ${linksSkippedCount} skipped; all created sample issues are preserved).`
+              );
+              break;
+            }
             try {
               await this.jiraClient.createIssueLink({
                 typeName: preferred.name,

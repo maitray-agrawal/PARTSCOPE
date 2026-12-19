@@ -107,6 +107,8 @@ function buildAdjacencyList(
 
 export interface ImpactTraversalOptions {
   maxDepth?: number;
+  deadlineMs?: number;
+  nowFn?: () => number;
 }
 
 /**
@@ -175,8 +177,19 @@ export class ImpactEngine {
       },
     ];
 
+    const deadlineMs = options?.deadlineMs;
+    const nowFn = options?.nowFn ?? (() => Date.now());
+    let timeBudgetStopped = false;
+
     let queueIndex = 0;
     while (queueIndex < queue.length) {
+      if (deadlineMs !== undefined && nowFn() >= deadlineMs) {
+        timeBudgetStopped = true;
+        warnings.add(
+          `Dependency analysis stopped early to stay within Forge's 25s time budget; returning ${findingsMap.size} partial finding(s).`
+        );
+        break;
+      }
       const current = queue[queueIndex++];
       const outgoing = adjacency.get(current.nodeId) ?? [];
 
@@ -349,7 +362,7 @@ export class ImpactEngine {
         traversalStates: queue.length,
         findingCount: findings.length,
         totalAlternatePathCount,
-        limitReached: false,
+        limitReached: timeBudgetStopped,
       },
     };
   }

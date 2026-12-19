@@ -3,6 +3,7 @@ import {
   DEFAULT_LIVE_MAX_DEPTH,
   DEFAULT_LIVE_MAX_ISSUES,
   DEFAULT_PART_NUMBER_REGEX,
+  SAFE_OPERATION_TIME_BUDGET_MS,
 } from '../../shared/constants';
 import type {
   ListProjectsResponse,
@@ -122,7 +123,8 @@ export class LiveProjectService {
     private readonly storage: StorageAdapter,
     private readonly jiraClient: JiraClient,
     private readonly cacheTtlMs: number = LIVE_CACHE_TTL_MS,
-    private readonly nowFn: () => number = () => Date.now()
+    private readonly nowFn: () => number = () => Date.now(),
+    private readonly timeBudgetMs: number = SAFE_OPERATION_TIME_BUDGET_MS
   ) {}
 
   public async listAccessibleProjects(
@@ -202,7 +204,11 @@ export class LiveProjectService {
 
     const fetchResult = await this.jiraClient.fetchProjectIssuesPaginated(
       project.key,
-      { maxIssues }
+      {
+        maxIssues,
+        deadlineMs: this.nowFn() + this.timeBudgetMs,
+        nowFn: this.nowFn,
+      }
     );
 
     const nowMs = this.nowFn();

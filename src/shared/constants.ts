@@ -145,6 +145,14 @@ export const DEMO_CHANGE_PRESETS: readonly DemoChangePreset[] = [
 
 export const LIVE_SAMPLE_MAX_ISSUES = 12;
 
+/**
+ * Forge Node.js runtime default per-invocation limit is 25s; keep an 18s internal
+ * soft budget so scanning, seeding, and traversal stop gracefully with partial
+ * results and visible warnings instead of timing out abruptly.
+ */
+export const FORGE_FUNCTION_DEFAULT_TIMEOUT_MS = 25_000;
+export const SAFE_OPERATION_TIME_BUDGET_MS = 18_000;
+
 export interface LiveSampleBlueprint {
   readonly itemSuffix: string;
   readonly role: string;

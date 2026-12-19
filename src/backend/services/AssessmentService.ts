@@ -9,6 +9,7 @@ import {
   EVIDENCE_STATUSES,
   IMPACT_NODE_TYPES,
   RELATIONSHIP_CLASSIFICATIONS,
+  SAFE_OPERATION_TIME_BUDGET_MS,
 } from '../../shared/constants';
 import type {
   Assessment,
@@ -209,7 +210,11 @@ export class AssessmentService {
     private readonly assessmentRepo: AssessmentRepository,
     private readonly impactEngine: ImpactEngine = new ImpactEngine(),
     private readonly evidenceService: EvidenceService = new EvidenceService(),
-    private readonly liveProjectService?: LiveProjectService
+    private readonly liveProjectService?: LiveProjectService,
+    private readonly options?: {
+      nowFn?: () => number;
+      timeBudgetMs?: number;
+    }
   ) {}
 
   public async analyzeChange(
@@ -219,6 +224,9 @@ export class AssessmentService {
     change: Awaited<ReturnType<ChangeService['updateStatus']>>;
     assessment: Assessment;
   }> {
+    const nowFn = this.options?.nowFn ?? (() => Date.now());
+    const deadlineMs =
+      nowFn() + (this.options?.timeBudgetMs ?? SAFE_OPERATION_TIME_BUDGET_MS);
     const change = await this.changeService.getChange(changeId);
     const mode = change.mode === 'LIVE' ? 'LIVE' : 'DEMO';
 
@@ -255,6 +263,8 @@ export class AssessmentService {
     try {
       traversal = this.impactEngine.traverse(dataset, rootComponent.id, {
         ...(change.maxDepth !== undefined ? { maxDepth: change.maxDepth } : {}),
+        deadlineMs,
+        nowFn,
       });
     } catch (err) {
       if (err instanceof ImpactTraversalLimitError) {
