@@ -158,7 +158,7 @@ If your test Jira project is empty and you want to try `LIVE` scanning plus Rovo
 1. Switch to **`DEMO (Seeded Data)`** to test **`Fill P-204 → P-204B example`** (`8` findings) or **`Fill P-999 → P-999B (no-impact) example`** (`0` findings) without creating Jira tickets first.
 2. In **Decision Room**, enter an existing destination Jira project key on your site (e.g., `ENG`, `KAN`, or `TEST` — pre-creation validation runs via `GET /rest/api/3/project/{key}`), click **`Propose Remediation Tasks`**, approve tasks via the confirmation modal (**0** issues created yet), and separately confirm **`Create Jira Tasks`**.
 
-See [`docs/JUDGE_ACCEPTANCE.md`](docs/JUDGE_ACCEPTANCE.md) for the full clean-site acceptance procedure.
+See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) and [`docs/KNOWN_ISSUES.md`](docs/KNOWN_ISSUES.md) for trust boundaries, storage limits, and active constraints.
 
 ---
 
@@ -169,12 +169,12 @@ Release state and verification separation across **deployed Production `v2.0.0` 
 | Scope | Outcome | Details |
 |---|---|---|
 | **Release Candidate (`main`, post-Task 3)** | PASS (Local) | Automated/mocked suite on Node.js `24.22.1`: `typecheck`, `typecheck:ui`, `lint`, `npm test -- --coverage` (**28 files · 165 passed · 0 failed · 0 skipped** — mocked Jira HTTP / `InMemoryStorageAdapter` / jsdom; **83.92% Stmts · 81.20% Branch · 87.45% Funcs · 83.92% Lines**), and `npm run build` |
-| **Forge Development** | Deployed / Pending Final Verify | See [`RELEASE_REPORT.md`](RELEASE_REPORT.md) and [`MANUAL_ACCEPTANCE.md`](MANUAL_ACCEPTANCE.md) for current `development` version (`Runs on Atlassian` eligible; installed on `one-atlas-euxm.atlassian.net`; live browser acceptance manual checklist provided) |
+| **Forge Development** | **`v2.13.0` Deployed** | Deployed on `development` (`Runs on Atlassian` eligible; installed on `one-atlas-euxm.atlassian.net`; live browser verification pending) |
 | **GitHub `main` (`a9c6375` baseline prior to overnight integration)** | PASS (CI Run `#47`) | Prior baseline automated/mocked suite on Node.js `24.22.1`: `24 files · 133 passed · 0 failed · 0 skipped` |
 | **Local Forge Manifest Validation** | PASS | `forge lint -e development` (`@forge/cli@16.1.0`) — `No issues found.` (Forge runtime in [`manifest.yml`](manifest.yml) is `nodejs22.x`; `manifest.yml` untouched since `c76e71e`) |
 | **Forge Production (`2.0.0`)** | **`2.0.0` LIVE** | Signed release from protected baseline `57fc8cf2a6958b0ebcbe0af844935e16467e2119` (`11`-node `DEMO` workflow; untouched until explicit promotion). *Merging code to GitHub never auto-deploys to Forge.* |
 
-See [`docs/RESULTS.md`](docs/RESULTS.md), [`docs/TESTING.md`](docs/TESTING.md), and [`docs/JUDGE_ACCEPTANCE.md`](docs/JUDGE_ACCEPTANCE.md) for full breakdowns and clean-site acceptance instructions.
+See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) and [`docs/KNOWN_ISSUES.md`](docs/KNOWN_ISSUES.md) for full architecture contracts and known limitations.
 
 ---
 
@@ -216,7 +216,7 @@ PARTSCOPE/
 ├── CONTRIBUTING.md                    # Local setup & PR guidelines
 ├── SECURITY.md                        # Vulnerability disclosure & Forge security controls
 ├── data/fixtures/                     # External synthetic dataset + expected assessment JSON
-├── docs/                              # Architecture, Results, Known Issues, Testing, Contracts
+├── docs/                              # Architecture, Known Issues & gallery screenshots
 │   └── assets/screenshots/            # Curated 3:2 application gallery captures
 ├── manifest.yml                       # Forge modules, Rovo agent/actions, minimal scopes
 ├── src/

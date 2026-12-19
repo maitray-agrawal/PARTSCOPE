@@ -54,8 +54,14 @@ desktop.ini
 *.tmp
 *.bak
 
-# Local non-product prompts & transient media
+# Local non-product prompts, process notes & transient media
 prompts/
+AUDIT_*.md
+STATE.md
+PROGRESS.md
+*_REPORT.md
+MANUAL_ACCEPTANCE.md
+local-notes/
 *.mp4
 *.mov
 *.mkv
