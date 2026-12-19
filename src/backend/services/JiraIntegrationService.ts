@@ -1484,22 +1484,28 @@ export class JiraIntegrationService implements JiraClient {
       }
       const chunk = uniqueKeys.slice(i, i + chunkSize);
       const jqlList = chunk.map((k) => `"${escapeJqlString(k)}"`).join(', ');
-      const response = await this.requestWithRetry(
-        route`/rest/api/3/search/jql`,
-        {
-          method: 'POST',
-          headers: {
-            Accept: 'application/json',
-            'Content-Type': 'application/json',
+      let response: JiraHttpResponse;
+      try {
+        response = await this.requestWithRetry(
+          route`/rest/api/3/search/jql`,
+          {
+            method: 'POST',
+            headers: {
+              Accept: 'application/json',
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              jql: `key in (${jqlList})`,
+              maxResults: chunk.length,
+              fields: ['summary'],
+            }),
           },
-          body: JSON.stringify({
-            jql: `key in (${jqlList})`,
-            maxResults: chunk.length,
-            fields: ['summary'],
-          }),
-        },
-        'verifying Jira issue visibility'
-      );
+          'verifying Jira issue visibility'
+        );
+      } catch {
+        // Fail closed for this chunk on timeout, network error, or retry exhaustion.
+        continue;
+      }
 
       if (!response.ok) {
         // Fail closed for this chunk: do not mark any key visible if Jira rejects the check.

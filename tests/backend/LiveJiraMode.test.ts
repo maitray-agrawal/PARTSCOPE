@@ -903,21 +903,21 @@ describe('LiveProjectService & Resolver — Graph Traversal, Edge Cases, KVS Iso
       context: { accountId: 'acct-bob-unauthorized' },
     });
     expect(bobGetChange.ok).toBe(false);
-    expect(bobGetChange.error?.code).toBe('PERMISSION_DENIED');
+    expect(bobGetChange.error?.code).toBe('NOT_FOUND');
 
     const bobGetAsm = await handlers[RESOLVER_OPERATIONS.GET_ASSESSMENT]({
       payload: { changeId: secChangeId },
       context: { accountId: 'acct-bob-unauthorized' },
     });
     expect(bobGetAsm.ok).toBe(false);
-    expect(bobGetAsm.error?.code).toBe('PERMISSION_DENIED');
+    expect(bobGetAsm.error?.code).toBe('NOT_FOUND');
 
     const bobGetEv = await handlers[RESOLVER_OPERATIONS.GET_EVIDENCE]({
       payload: { changeId: secChangeId },
       context: { accountId: 'acct-bob-unauthorized' },
     });
     expect(bobGetEv.ok).toBe(false);
-    expect(bobGetEv.error?.code).toBe('PERMISSION_DENIED');
+    expect(bobGetEv.error?.code).toBe('NOT_FOUND');
 
     const bobRovo = await handlers[RESOLVER_OPERATIONS.INVESTIGATE_WITH_ROVO]({
       payload: { changeId: secChangeId },

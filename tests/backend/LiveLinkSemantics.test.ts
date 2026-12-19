@@ -139,15 +139,18 @@ describe('Task 2: LIVE Jira dependency link semantics & direction truthfulness',
 
     for (const key of ['SEM-2', 'SEM-3', 'SEM-4', 'SEM-5']) {
       const edge = deps.find((d) => d.targetId === bundle.issueKeyToNodeId[key]);
+      expect(edge?.relationType).toBe('ASSOCIATED_WITH');
       expect(edge?.classification).toBe('POTENTIAL');
       expect(edge?.rationale).toContain('associated in Jira, dependency not established');
     }
 
     const blocksEdge = deps.find((d) => d.targetId === bundle.issueKeyToNodeId['SEM-6']);
+    expect(blocksEdge?.relationType).toBe('DEPENDS_ON');
     expect(blocksEdge?.classification).toBe('CONFIRMED');
     expect(blocksEdge?.rationale).toContain('blocks');
 
     const extEdge = deps.find((d) => d.targetId.includes('EXT-9'));
+    expect(extEdge?.relationType).toBe('ASSOCIATED_WITH');
     expect(extEdge?.classification).toBe('UNKNOWN');
     expect(extEdge?.rationale).toContain('inaccessible');
   });

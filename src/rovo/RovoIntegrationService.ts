@@ -23,7 +23,10 @@ import type {
 import { PartscopeError } from '../backend/errors';
 import { AssessmentService } from '../backend/services/AssessmentService';
 import { ChangeService } from '../backend/services/ChangeService';
-import { LiveProjectService } from '../backend/services/LiveProjectService';
+import {
+  HIDDEN_ITEMS_NOTE,
+  LiveProjectService,
+} from '../backend/services/LiveProjectService';
 import { RemediationService } from '../backend/services/RemediationService';
 
 /**
@@ -284,6 +287,22 @@ export class RovoIntegrationService {
       await this.liveProjectService.verifyProjectAccess(assessment.projectKey);
     } catch {
       throw this.createNoAccessOrNotFoundError(assessment.changeId);
+    }
+    const rootKey = this.liveProjectService.extractRootJiraIssueKey(
+      assessment.rootComponentId
+    );
+    const checked = rootKey
+      ? await this.liveProjectService.checkVisibleIssueKeys([rootKey])
+      : null;
+    if (checked !== null && (!rootKey || !checked.has(rootKey))) {
+      throw this.createNoAccessOrNotFoundError(assessment.changeId);
+    }
+    // If filterVisibleIssueKeys exists but rootKey is unmappable, fail closed.
+    if (!rootKey) {
+      const probe = await this.liveProjectService.checkVisibleIssueKeys([]);
+      if (probe !== null) {
+        throw this.createNoAccessOrNotFoundError(assessment.changeId);
+      }
     }
   }
 
@@ -554,19 +573,47 @@ export class RovoIntegrationService {
     trustedAccountId?: string
   ): Promise<RovoContextInvestigation> {
     const resolved = await this.resolveAnalyzedAssessment(changeId, trustedAccountId);
-    const assessment =
-      resolved.assessment.mode === 'LIVE' && this.liveProjectService
-        ? await this.liveProjectService.redactAssessmentForCaller(resolved.assessment)
-        : resolved.assessment;
-    const proposal = resolved.computedOnDemand
+    let assessment = resolved.assessment;
+    let visibleKeys: Set<string> | null = null;
+    const extraNotes: string[] = [...(resolved.resolutionNotes ?? [])];
+
+    if (resolved.assessment.mode === 'LIVE') {
+      if (!this.liveProjectService) {
+        throw this.createNoAccessOrNotFoundError(changeId);
+      }
+      const auth = await this.liveProjectService.authorizeAndRedactAssessment(
+        resolved.assessment,
+        { trustedAccountId, requireTrustedAccountId: true }
+      );
+      if (!auth.authorized) {
+        throw this.createNoAccessOrNotFoundError(changeId);
+      }
+      assessment = auth.assessment;
+      visibleKeys = auth.visibleKeys;
+    }
+
+    const rawProposal = resolved.computedOnDemand
       ? undefined
       : await this.remediationService.getLatestProposal(assessment.changeId);
+    let proposal = rawProposal;
+
+    if (rawProposal && resolved.assessment.mode === 'LIVE' && this.liveProjectService) {
+      const remRedacted = await this.liveProjectService.redactRemediationProposalForCaller(
+        rawProposal,
+        resolved.assessment,
+        visibleKeys
+      );
+      proposal = remRedacted.proposal;
+      for (const w of remRedacted.warnings) {
+        if (!extraNotes.includes(w)) extraNotes.push(w);
+      }
+    }
 
     return this.buildInvestigation(
       assessment,
       proposal,
       resolved.computedOnDemand,
-      resolved.resolutionNotes
+      extraNotes
     );
   }
 
@@ -576,10 +623,20 @@ export class RovoIntegrationService {
     trustedAccountId?: string
   ): Promise<RovoEvidenceActionResponse> {
     const resolved = await this.resolveAnalyzedAssessment(changeId, trustedAccountId);
-    const resolvedAssessment =
-      resolved.assessment.mode === 'LIVE' && this.liveProjectService
-        ? await this.liveProjectService.redactAssessmentForCaller(resolved.assessment)
-        : resolved.assessment;
+    let resolvedAssessment = resolved.assessment;
+    if (resolved.assessment.mode === 'LIVE') {
+      if (!this.liveProjectService) {
+        throw this.createNoAccessOrNotFoundError(changeId);
+      }
+      const auth = await this.liveProjectService.authorizeAndRedactAssessment(
+        resolved.assessment,
+        { trustedAccountId, requireTrustedAccountId: true }
+      );
+      if (!auth.authorized) {
+        throw this.createNoAccessOrNotFoundError(changeId);
+      }
+      resolvedAssessment = auth.assessment;
+    }
     const mode: AnalysisDataMode = resolvedAssessment.mode ?? 'DEMO';
     const matchingEvidence = evidenceId
       ? resolvedAssessment.evidence.filter((ev) => ev.id === evidenceId)
@@ -666,14 +723,40 @@ export class RovoIntegrationService {
     trustedAccountId?: string
   ): Promise<RovoRemediationActionResponse> {
     const resolved = await this.resolveAnalyzedAssessment(changeId, trustedAccountId);
-    const resolvedAssessment =
-      resolved.assessment.mode === 'LIVE' && this.liveProjectService
-        ? await this.liveProjectService.redactAssessmentForCaller(resolved.assessment)
-        : resolved.assessment;
+    let resolvedAssessment = resolved.assessment;
+    let visibleKeys: Set<string> | null = null;
+    if (resolved.assessment.mode === 'LIVE') {
+      if (!this.liveProjectService) {
+        throw this.createNoAccessOrNotFoundError(changeId);
+      }
+      const auth = await this.liveProjectService.authorizeAndRedactAssessment(
+        resolved.assessment,
+        { trustedAccountId, requireTrustedAccountId: true }
+      );
+      if (!auth.authorized) {
+        throw this.createNoAccessOrNotFoundError(changeId);
+      }
+      resolvedAssessment = auth.assessment;
+      visibleKeys = auth.visibleKeys;
+    }
     const mode: AnalysisDataMode = resolvedAssessment.mode ?? 'DEMO';
-    const proposal = resolved.computedOnDemand
+    const rawProposal = resolved.computedOnDemand
       ? undefined
       : await this.remediationService.getLatestProposal(resolvedAssessment.changeId);
+    let proposal = rawProposal;
+    let hasHidden = resolvedAssessment.warnings.includes(HIDDEN_ITEMS_NOTE);
+
+    if (rawProposal && resolved.assessment.mode === 'LIVE' && this.liveProjectService) {
+      const remRedacted = await this.liveProjectService.redactRemediationProposalForCaller(
+        rawProposal,
+        resolved.assessment,
+        visibleKeys
+      );
+      proposal = remRedacted.proposal;
+      if (remRedacted.hiddenTaskCount > 0) {
+        hasHidden = true;
+      }
+    }
     const rawSummary = toRovoRemediationSummary(proposal);
     const remediationSummary =
       rawSummary && rawSummary.tasks.length > ROVO_MAX_BOUND_ITEMS
@@ -684,11 +767,12 @@ export class RovoIntegrationService {
         : rawSummary;
 
     const modeLabel = formatModeLabel(mode, resolvedAssessment.projectKey);
+    const hiddenSuffix = hasHidden ? ` ${HIDDEN_ITEMS_NOTE}` : '';
     const summary = remediationSummary
-      ? `${modeLabel} Change ${resolvedAssessment.changeId}: remediation proposal ${remediationSummary.proposalId} (${remediationSummary.status}, ${remediationSummary.taskCount} task(s), ${remediationSummary.createdJiraIssueKeys.length} Jira issue(s) created).`
+      ? `${modeLabel} Change ${resolvedAssessment.changeId}: remediation proposal ${remediationSummary.proposalId} (${remediationSummary.status}, ${remediationSummary.taskCount} task(s), ${remediationSummary.createdJiraIssueKeys.length} Jira issue(s) created).${hiddenSuffix}`
       : resolved.computedOnDemand
         ? `${modeLabel} [computed on request, not saved] Change ${resolvedAssessment.changeId}: impact analysis computed in memory (${resolvedAssessment.summaryCounts.totalFindings} findings, ${resolvedAssessment.summaryCounts.evidenceGapCount} evidence gaps); no remediation proposal saved yet. Open PARTSCOPE in Jira to propose or approve remediation tasks.`
-        : `${modeLabel} Change ${resolvedAssessment.changeId}: impact analysis exists, no remediation proposal created yet.`;
+        : `${modeLabel} Change ${resolvedAssessment.changeId}: impact analysis exists, no visible remediation proposal available.${hiddenSuffix}`;
 
     return {
       summary,

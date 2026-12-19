@@ -29,7 +29,8 @@ export type DependencyRelationType =
   | 'VALIDATED_BY'
   | 'INVESTIGATED_IN'
   | 'REPLACED_BY'
-  | 'DEPENDS_ON';
+  | 'DEPENDS_ON'
+  | 'ASSOCIATED_WITH';
 
 export type EvidenceSourceType =
   | 'ENGINEERING_SPEC'

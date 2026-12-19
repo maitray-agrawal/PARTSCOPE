@@ -760,9 +760,10 @@ export function buildLiveProjectGraph(
           id: depIdAlloc.allocate(`${edgeSourceKey}-${edgeTargetKey}`, 'DEP-LINK-'),
           sourceId: edgeSourceId,
           targetId: edgeTargetId,
-          relationType:
-            semantics.relationTypeOverride ??
-            mapRelationTypeForNodes(targetNodeType, linkLabel),
+          relationType: semantics.isDependencySemantic
+            ? semantics.relationTypeOverride ??
+              mapRelationTypeForNodes(targetNodeType, linkLabel)
+            : 'ASSOCIATED_WITH',
           classification: semantics.classification,
           evidenceIds: [targetEvId],
           rationale: semantics.isDependencySemantic
@@ -814,7 +815,7 @@ export function buildLiveProjectGraph(
           id: depIdAlloc.allocate(`${srcKey}-${tgtKey}`, 'DEP-UNRES-'),
           sourceId: srcNodeId,
           targetId: unresolvedNodeId,
-          relationType: 'DEPENDS_ON',
+          relationType: 'ASSOCIATED_WITH',
           classification: 'UNKNOWN',
           evidenceIds: [missingEvId],
           rationale: `Linked target ${tgtKey} (${link.linkLabel || link.typeName}, ${link.direction}) is in another project, inaccessible, or outside scanned project scope.`,
@@ -1009,7 +1010,10 @@ export function buildFocusedLiveDataset(
       id: depId,
       sourceId: rootNodeId,
       targetId: targetNodeId,
-      relationType: mapRelationTypeForNodes(targetType),
+      relationType:
+        targetType === 'COMPONENT'
+          ? 'ASSOCIATED_WITH'
+          : mapRelationTypeForNodes(targetType),
       classification: 'POTENTIAL',
       evidenceIds: [evId],
       rationale: `Potential dependency from ${rootIssueKey} to ${candidateKey} via ${matchReasons.join(', ')}.`,

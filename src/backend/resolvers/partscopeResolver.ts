@@ -265,11 +265,20 @@ export function createPartscopeHandlers(container: PartscopeContainer) {
     ) => {
       try {
         const payload = requirePayloadObject(req);
-        const change = await container.changeService.getChange(
-          payload.changeId as string
-        );
-        if (change.mode === 'LIVE' && change.projectKey) {
-          await container.liveProjectService.verifyProjectAccess(change.projectKey);
+        const requestedId = payload.changeId as string;
+        const change = await container.changeService.getChange(requestedId);
+        if (change.mode === 'LIVE') {
+          const callerAccountId = getCallerAccountId(req);
+          const authorized = await container.liveProjectService.isLiveChangeAuthorized(
+            change,
+            callerAccountId || undefined
+          );
+          if (!authorized) {
+            throw new PartscopeError(
+              'NOT_FOUND',
+              `Engineering change "${typeof requestedId === 'string' ? requestedId.trim() : ''}" was not found.`
+            );
+          }
         }
         return okResponse({ change });
       } catch (err) {
@@ -278,34 +287,14 @@ export function createPartscopeHandlers(container: PartscopeContainer) {
     },
 
     [RESOLVER_OPERATIONS.LIST_CHANGES]: async (
-      _req?: ResolverRequest<Record<string, never>>
+      req?: ResolverRequest<Record<string, never>>
     ) => {
       try {
         const changes = await container.changeService.listChanges();
-        const accessMemo = new Map<string, boolean>();
-        const accessible: typeof changes = [];
-        for (const change of changes) {
-          if (change.mode === 'LIVE' && change.projectKey) {
-            const key = change.projectKey.trim().toUpperCase();
-            if (!accessMemo.has(key)) {
-              try {
-                await container.liveProjectService.verifyProjectAccess(key);
-                accessMemo.set(key, true);
-              } catch (err) {
-                const errCode = (err as { code?: unknown })?.code;
-                if (errCode === 'PERMISSION_DENIED' || errCode === 'NOT_FOUND') {
-                  accessMemo.set(key, false);
-                } else {
-                  throw err;
-                }
-              }
-            }
-            if (!accessMemo.get(key)) {
-              continue;
-            }
-          }
-          accessible.push(change);
-        }
+        const accessible = await container.liveProjectService.filterAuthorizedChanges(
+          changes,
+          getCallerAccountId(req) || undefined
+        );
         return okResponse({ changes: accessible });
       } catch (err) {
         return errorResponse(err);
@@ -332,17 +321,33 @@ export function createPartscopeHandlers(container: PartscopeContainer) {
     ) => {
       try {
         const payload = requirePayloadObject(req);
+        const requestedId = payload.changeId as string;
+        const notFoundMsg = `Assessment for change "${typeof requestedId === 'string' ? requestedId.trim() : ''}" was not found.`;
         const rawAssessment = await container.assessmentService.getAssessment(
-          payload.changeId as string
+          requestedId
         );
-        if (rawAssessment.mode === 'LIVE' && rawAssessment.projectKey) {
-          await container.liveProjectService.verifyProjectAccess(rawAssessment.projectKey);
+        if (rawAssessment.mode === 'LIVE') {
+          const callerAccountId = getCallerAccountId(req);
+          if (!callerAccountId || !rawAssessment.projectKey) {
+            throw new PartscopeError('NOT_FOUND', notFoundMsg);
+          }
+          try {
+            await container.liveProjectService.verifyProjectAccess(
+              rawAssessment.projectKey
+            );
+          } catch {
+            throw new PartscopeError('NOT_FOUND', notFoundMsg);
+          }
+          const auth = await container.liveProjectService.authorizeAndRedactAssessment(
+            rawAssessment,
+            { trustedAccountId: callerAccountId, requireTrustedAccountId: true }
+          );
+          if (!auth.authorized) {
+            throw new PartscopeError('NOT_FOUND', notFoundMsg);
+          }
+          return okResponse({ assessment: auth.assessment });
         }
-        const assessment =
-          rawAssessment.mode === 'LIVE'
-            ? await container.liveProjectService.redactAssessmentForCaller(rawAssessment)
-            : rawAssessment;
-        return okResponse({ assessment });
+        return okResponse({ assessment: rawAssessment });
       } catch (err) {
         return errorResponse(err);
       }
@@ -353,10 +358,29 @@ export function createPartscopeHandlers(container: PartscopeContainer) {
     ) => {
       try {
         const payload = requirePayloadObject(req);
-        await verifyChangeAccessIfLive(container, payload.changeId);
-        const change = await container.changeService.getChange(payload.changeId as string);
+        const requestedId = payload.changeId as string;
+        const notFoundMsg = `Evidence for change "${typeof requestedId === 'string' ? requestedId.trim() : ''}" was not found.`;
+        let change;
+        try {
+          change = await container.changeService.getChange(requestedId);
+        } catch (err) {
+          if (err instanceof PartscopeError && err.code === 'NOT_FOUND') {
+            throw new PartscopeError('NOT_FOUND', notFoundMsg);
+          }
+          throw err;
+        }
+        if (change.mode === 'LIVE') {
+          const callerAccountId = getCallerAccountId(req);
+          const authorized = await container.liveProjectService.isLiveChangeAuthorized(
+            change,
+            callerAccountId || undefined
+          );
+          if (!authorized) {
+            throw new PartscopeError('NOT_FOUND', notFoundMsg);
+          }
+        }
         const rawEvidence = await container.assessmentService.getEvidence(
-          payload.changeId as string,
+          requestedId,
           payload.evidenceIds as string[] | undefined
         );
         if (change.mode === 'LIVE') {

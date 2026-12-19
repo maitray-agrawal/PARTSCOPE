@@ -15,10 +15,13 @@ import type {
   Assessment,
   AssessmentSummaryCounts,
   DependencyDataset,
+  EngineeringChange,
   Evidence,
   ImpactFinding,
   ImpactNode,
   ImpactNodeType,
+  RemediationProposal,
+  RemediationProposalStatus,
 } from '../../shared/types';
 import { buildImpactSummaryReport } from '../../shared/impactSummary';
 import {
@@ -36,6 +39,10 @@ import type { StorageAdapter } from '../repositories/StorageAdapter';
 import type { JiraClient } from './JiraIntegrationService';
 
 const PROJECT_KEY_REGEX = /^[A-Z][A-Z0-9_]{0,19}$/;
+const ISSUE_KEY_EXACT_REGEX = /^[A-Z][A-Z0-9_]{0,19}-\d{1,10}$/;
+const ISSUE_KEY_PREFIX_REGEX = /^([A-Z][A-Z0-9_]{0,19}-\d{1,10})(?:\b|$)/;
+export const HIDDEN_ITEMS_NOTE =
+  'Some items were hidden because you lack permission to view the linked Jira issue(s).';
 const LIVE_PROJECT_CACHE_PREFIX = 'live-project:';
 const LIVE_CACHE_TTL_MS = 5 * 60 * 1000;
 const SAFE_KVS_VALUE_MAX_BYTES = 200 * 1024;
@@ -398,25 +405,51 @@ export class LiveProjectService {
     };
   }
 
+  public extractRootJiraIssueKey(rootComponentId?: string | null): string | null {
+    if (typeof rootComponentId !== 'string') return null;
+    const trimmed = rootComponentId.trim().toUpperCase();
+    if (!trimmed) return null;
+    const stripped = trimmed.startsWith('JIRA-') ? trimmed.slice(5) : trimmed;
+    return ISSUE_KEY_EXACT_REGEX.test(stripped) ? stripped : null;
+  }
+
   private extractIssueKeysFromFinding(finding: ImpactFinding): string[] {
-    const ISSUE_KEY_REGEX = /^[A-Z][A-Z0-9_]{0,19}-\d{1,10}$/;
     const keys = new Set<string>();
     const metaKey = finding.node.metadata?.jiraKey;
-    if (typeof metaKey === 'string' && ISSUE_KEY_REGEX.test(metaKey.trim().toUpperCase())) {
+    if (typeof metaKey === 'string' && ISSUE_KEY_EXACT_REGEX.test(metaKey.trim().toUpperCase())) {
       keys.add(metaKey.trim().toUpperCase());
     }
-    if (ISSUE_KEY_REGEX.test(finding.node.code.trim().toUpperCase())) {
-      keys.add(finding.node.code.trim().toUpperCase());
+    const codeKey = finding.node.code.trim().toUpperCase();
+    if (ISSUE_KEY_EXACT_REGEX.test(codeKey)) {
+      keys.add(codeKey);
+    }
+    const idRoot = this.extractRootJiraIssueKey(finding.node.id);
+    if (idRoot) {
+      keys.add(idRoot);
+    }
+    for (const hop of finding.relationshipPath ?? []) {
+      const hopKey = this.extractRootJiraIssueKey(hop);
+      if (hopKey) {
+        keys.add(hopKey);
+      }
     }
     return [...keys];
   }
 
   private extractIssueKeysFromEvidence(ev: Evidence): string[] {
-    const ISSUE_KEY_REGEX = /^[A-Z][A-Z0-9_]{0,19}-\d{1,10}$/;
     const keys = new Set<string>();
     const src = ev.sourceReference?.trim().toUpperCase() ?? '';
-    if (ISSUE_KEY_REGEX.test(src)) {
-      keys.add(src);
+    const srcMatch = src.match(ISSUE_KEY_PREFIX_REGEX);
+    if (srcMatch?.[1]) {
+      keys.add(srcMatch[1]);
+    }
+    const evIdUpper = ev.id.trim().toUpperCase();
+    if (evIdUpper.startsWith('EV-JIRA-')) {
+      const k = evIdUpper.slice('EV-JIRA-'.length);
+      if (ISSUE_KEY_EXACT_REGEX.test(k)) keys.add(k);
+    } else if (evIdUpper.startsWith('EV-UNRES-')) {
+      const k = evIdUpper.slice('EV-UNRES-'.length);
+      if (ISSUE_KEY_EXACT_REGEX.test(k)) keys.add(k);
     }
     if (typeof ev.url === 'string') {
       const match = ev.url.match(/\/browse\/([A-Z][A-Z0-9_]{0,19}-\d{1,10})(?:[/?#]|$)/i);
@@ -428,28 +461,226 @@ export class LiveProjectService {
   }
 
   /**
-   * Re-verifies issue-level visibility for LIVE records via JiraClient.filterVisibleIssueKeys.
-   * Drops findings and evidence tied to invisible issues, recomputes counts/summary so
-   * nothing leaks through counts/titles/links, and adds a hidden-items warning note.
+   * Calls JiraClient.filterVisibleIssueKeys failing closed on timeout, error, or malformed response.
+   * Returns null ONLY when the configured JiraClient has no filterVisibleIssueKeys implementation.
    */
-  public async redactAssessmentForCaller(assessment: Assessment): Promise<Assessment> {
-    if (assessment.mode !== 'LIVE' || !this.jiraClient.filterVisibleIssueKeys) {
-      return assessment;
+  public async checkVisibleIssueKeys(
+    issueKeys: readonly string[],
+    deadlineMs?: number
+  ): Promise<Set<string> | null> {
+    if (!this.jiraClient.filterVisibleIssueKeys) {
+      return null;
+    }
+    const unique = [
+      ...new Set(
+        issueKeys
+          .map((k) => (typeof k === 'string' ? k.trim().toUpperCase() : ''))
+          .filter((k) => ISSUE_KEY_EXACT_REGEX.test(k))
+      ),
+    ];
+    if (unique.length === 0) return new Set<string>();
+    const effectiveDeadline = deadlineMs ?? this.nowFn() + this.timeBudgetMs;
+    if (this.nowFn() >= effectiveDeadline) {
+      return new Set<string>();
+    }
+    try {
+      const result = await this.jiraClient.filterVisibleIssueKeys(unique, {
+        deadlineMs: effectiveDeadline,
+        nowFn: this.nowFn,
+      });
+      if (!(result instanceof Set)) {
+        return new Set<string>();
+      }
+      return new Set(
+        [...result]
+          .filter((k): k is string => typeof k === 'string')
+          .map((k) => k.trim().toUpperCase())
+          .filter((k) => ISSUE_KEY_EXACT_REGEX.test(k))
+      );
+    } catch {
+      return new Set<string>();
+    }
+  }
+
+  /**
+   * Verifies caller identity, Jira project access, and authoritative root issue visibility
+   * for a single LIVE EngineeringChange. Fails closed if any check is missing, unmappable, or fails.
+   */
+  public async isLiveChangeAuthorized(
+    change: EngineeringChange,
+    trustedAccountId?: string,
+    options?: {
+      projectAccessMemo?: Map<string, boolean>;
+      deadlineMs?: number;
+    }
+  ): Promise<boolean> {
+    if (change.mode !== 'LIVE') return true;
+    const callerId = typeof trustedAccountId === 'string' ? trustedAccountId.trim() : '';
+    if (!callerId || !change.projectKey) return false;
+
+    const projectKey = change.projectKey.trim().toUpperCase();
+    const memo = options?.projectAccessMemo;
+    let projectAllowed: boolean;
+    if (memo?.has(projectKey)) {
+      projectAllowed = Boolean(memo.get(projectKey));
+    } else {
+      try {
+        await this.verifyProjectAccess(projectKey);
+        projectAllowed = true;
+      } catch {
+        projectAllowed = false;
+      }
+      memo?.set(projectKey, projectAllowed);
+    }
+    if (!projectAllowed) return false;
+
+    if (!this.jiraClient.filterVisibleIssueKeys) {
+      return true;
+    }
+    const rootKey = this.extractRootJiraIssueKey(change.oldComponentId);
+    if (!rootKey) return false;
+
+    const visibleKeys = await this.checkVisibleIssueKeys([rootKey], options?.deadlineMs);
+    return Boolean(visibleKeys && visibleKeys.has(rootKey));
+  }
+
+  /**
+   * Filters a mixed DEMO/LIVE list of EngineeringChanges using memoized project checks
+   * and a single batched root-issue visibility check bounded by the operation time budget.
+   */
+  public async filterAuthorizedChanges(
+    changes: readonly EngineeringChange[],
+    trustedAccountId?: string
+  ): Promise<EngineeringChange[]> {
+    const deadlineMs = this.nowFn() + this.timeBudgetMs;
+    const callerId = typeof trustedAccountId === 'string' ? trustedAccountId.trim() : '';
+    const projectMemo = new Map<string, boolean>();
+    const projectAuthorizedLive: Array<{ change: EngineeringChange; rootKey: string }> = [];
+    const results: EngineeringChange[] = [];
+
+    for (const change of changes) {
+      if (change.mode !== 'LIVE') {
+        results.push(change);
+        continue;
+      }
+      if (!callerId || !change.projectKey) continue;
+      if (this.nowFn() >= deadlineMs) continue;
+
+      const projectKey = change.projectKey.trim().toUpperCase();
+      let projectAllowed: boolean;
+      if (projectMemo.has(projectKey)) {
+        projectAllowed = Boolean(projectMemo.get(projectKey));
+      } else {
+        try {
+          await this.verifyProjectAccess(projectKey);
+          projectAllowed = true;
+        } catch {
+          projectAllowed = false;
+        }
+        projectMemo.set(projectKey, projectAllowed);
+      }
+      if (!projectAllowed) continue;
+
+      if (!this.jiraClient.filterVisibleIssueKeys) {
+        results.push(change);
+        continue;
+      }
+      const rootKey = this.extractRootJiraIssueKey(change.oldComponentId);
+      if (!rootKey) continue;
+      projectAuthorizedLive.push({ change, rootKey });
     }
 
-    const keysToCheck = new Set<string>();
+    if (projectAuthorizedLive.length > 0) {
+      const visibleRoots = await this.checkVisibleIssueKeys(
+        projectAuthorizedLive.map((item) => item.rootKey),
+        deadlineMs
+      );
+      if (visibleRoots) {
+        for (const item of projectAuthorizedLive) {
+          if (visibleRoots.has(item.rootKey)) {
+            results.push(item.change);
+          }
+        }
+      }
+    }
+
+    // Preserve original ordering from changeService.listChanges()
+    const allowedIds = new Set(results.map((c) => c.id));
+    return changes.filter((c) => allowedIds.has(c.id));
+  }
+
+  /**
+   * Re-verifies LIVE root issue, finding, evidence, and created Jira key visibility.
+   * Returns `authorized: false` when the root issue is unmappable, inaccessible, or fails verification.
+   */
+  public async authorizeAndRedactAssessment(
+    assessment: Assessment,
+    options?: {
+      trustedAccountId?: string;
+      requireTrustedAccountId?: boolean;
+      deadlineMs?: number;
+    }
+  ): Promise<{
+    authorized: boolean;
+    assessment: Assessment;
+    visibleKeys: Set<string> | null;
+    hiddenCount: number;
+  }> {
+    if (assessment.mode !== 'LIVE') {
+      return { authorized: true, assessment, visibleKeys: null, hiddenCount: 0 };
+    }
+    if (options?.requireTrustedAccountId) {
+      const callerId =
+        typeof options.trustedAccountId === 'string'
+          ? options.trustedAccountId.trim()
+          : '';
+      if (!callerId) {
+        return {
+          authorized: false,
+          assessment,
+          visibleKeys: new Set<string>(),
+          hiddenCount: assessment.findings.length + assessment.evidence.length,
+        };
+      }
+    }
+    if (!this.jiraClient.filterVisibleIssueKeys) {
+      return { authorized: true, assessment, visibleKeys: null, hiddenCount: 0 };
+    }
+
+    const rootKey = this.extractRootJiraIssueKey(assessment.rootComponentId);
+    if (!rootKey) {
+      return {
+        authorized: false,
+        assessment,
+        visibleKeys: new Set<string>(),
+        hiddenCount: assessment.findings.length + assessment.evidence.length + 1,
+      };
+    }
+
+    const keysToCheck = new Set<string>([rootKey]);
     for (const f of assessment.findings) {
       for (const k of this.extractIssueKeysFromFinding(f)) keysToCheck.add(k);
     }
     for (const ev of assessment.evidence) {
       for (const k of this.extractIssueKeysFromEvidence(ev)) keysToCheck.add(k);
     }
-    if (keysToCheck.size === 0) return assessment;
+    for (const createdKey of assessment.createdJiraIssueKeys ?? []) {
+      const norm = createdKey.trim().toUpperCase();
+      if (ISSUE_KEY_EXACT_REGEX.test(norm)) keysToCheck.add(norm);
+    }
 
-    const visibleKeys = await this.jiraClient.filterVisibleIssueKeys([...keysToCheck], {
-      deadlineMs: this.nowFn() + this.timeBudgetMs,
-      nowFn: this.nowFn,
-    });
+    const visibleKeys = await this.checkVisibleIssueKeys(
+      [...keysToCheck],
+      options?.deadlineMs
+    );
+    if (!visibleKeys || !visibleKeys.has(rootKey)) {
+      return {
+        authorized: false,
+        assessment,
+        visibleKeys: visibleKeys ?? new Set<string>(),
+        hiddenCount: assessment.findings.length + assessment.evidence.length + 1,
+      };
+    }
 
     const visibleFindings = assessment.findings.filter((f) => {
       const keys = this.extractIssueKeysFromFinding(f);
@@ -459,11 +690,17 @@ export class LiveProjectService {
       const keys = this.extractIssueKeysFromEvidence(ev);
       return keys.every((k) => visibleKeys.has(k));
     });
+    const visibleCreatedKeys = (assessment.createdJiraIssueKeys ?? []).filter((k) =>
+      visibleKeys.has(k.trim().toUpperCase())
+    );
 
     const droppedFindings = assessment.findings.length - visibleFindings.length;
     const droppedEvidence = assessment.evidence.length - visibleEvidence.length;
-    if (droppedFindings === 0 && droppedEvidence === 0) {
-      return assessment;
+    const droppedCreated =
+      (assessment.createdJiraIssueKeys?.length ?? 0) - visibleCreatedKeys.length;
+    const hiddenCount = droppedFindings + droppedEvidence + droppedCreated;
+    if (hiddenCount === 0) {
+      return { authorized: true, assessment, visibleKeys, hiddenCount: 0 };
     }
 
     const visibleEvidenceIdSet = new Set(visibleEvidence.map((ev) => ev.id));
@@ -500,11 +737,9 @@ export class LiveProjectService {
         byEvidenceStatus.MISSING +
         byEvidenceStatus.CONFLICTING,
     };
-    const hiddenNote =
-      'Some items were hidden because you lack permission to view the linked Jira issue(s).';
-    const warnings = assessment.warnings.includes(hiddenNote)
+    const warnings = assessment.warnings.includes(HIDDEN_ITEMS_NOTE)
       ? assessment.warnings
-      : [...assessment.warnings, hiddenNote];
+      : [...assessment.warnings, HIDDEN_ITEMS_NOTE];
 
     const impactSummary = buildImpactSummaryReport({
       findings: cleanedFindings,
@@ -515,12 +750,200 @@ export class LiveProjectService {
     });
 
     return {
-      ...assessment,
-      findings: cleanedFindings,
-      evidence: visibleEvidence,
-      summaryCounts,
-      impactSummary,
-      warnings,
+      authorized: true,
+      visibleKeys,
+      hiddenCount,
+      assessment: {
+        ...assessment,
+        findings: cleanedFindings,
+        evidence: visibleEvidence,
+        createdJiraIssueKeys: visibleCreatedKeys,
+        summaryCounts,
+        impactSummary,
+        warnings,
+      },
+    };
+  }
+
+  public async redactAssessmentForCaller(assessment: Assessment): Promise<Assessment> {
+    const res = await this.authorizeAndRedactAssessment(assessment);
+    return res.assessment;
+  }
+
+  /**
+   * Filters a LIVE RemediationProposal task-by-task using persisted finding/evidence links
+   * and created Jira issue keys. Fails closed if any linked source is missing, unmappable,
+   * or inaccessible, and returns `proposal: null` when zero tasks remain visible.
+   */
+  public async redactRemediationProposalForCaller(
+    proposal: RemediationProposal | undefined,
+    rawAssessment: Assessment,
+    precheckedVisibleKeys?: Set<string> | null,
+    deadlineMs?: number
+  ): Promise<{
+    proposal: RemediationProposal | undefined;
+    hiddenTaskCount: number;
+    warnings: string[];
+  }> {
+    if (
+      !proposal ||
+      rawAssessment.mode !== 'LIVE' ||
+      !this.jiraClient.filterVisibleIssueKeys
+    ) {
+      return { proposal, hiddenTaskCount: 0, warnings: [] };
+    }
+
+    const rootKey = this.extractRootJiraIssueKey(rawAssessment.rootComponentId);
+    if (!rootKey) {
+      return {
+        proposal: undefined,
+        hiddenTaskCount: proposal.tasks.length,
+        warnings: [HIDDEN_ITEMS_NOTE],
+      };
+    }
+
+    const findingMap = new Map(rawAssessment.findings.map((f) => [f.id, f]));
+    const evidenceMap = new Map(rawAssessment.evidence.map((e) => [e.id, e]));
+
+    const keysNeeded = new Set<string>([rootKey]);
+    const taskKeyRequirements = proposal.tasks.map((task) => {
+      const taskKeys = new Set<string>();
+      let unmappable = false;
+
+      if (
+        task.linkedFindingIds.length === 0 &&
+        task.linkedEvidenceIds.length === 0 &&
+        !task.jiraIssueKey
+      ) {
+        unmappable = true;
+      }
+
+      for (const fId of task.linkedFindingIds) {
+        const finding = findingMap.get(fId);
+        if (!finding) {
+          unmappable = true;
+          continue;
+        }
+        const fKeys = this.extractIssueKeysFromFinding(finding);
+        if (fKeys.length === 0) {
+          unmappable = true;
+          continue;
+        }
+        for (const k of fKeys) {
+          taskKeys.add(k);
+          keysNeeded.add(k);
+        }
+      }
+
+      for (const evId of task.linkedEvidenceIds) {
+        const ev = evidenceMap.get(evId);
+        if (!ev) {
+          unmappable = true;
+          continue;
+        }
+        const eKeys = this.extractIssueKeysFromEvidence(ev);
+        if (eKeys.length === 0) {
+          unmappable = true;
+          continue;
+        }
+        for (const k of eKeys) {
+          taskKeys.add(k);
+          keysNeeded.add(k);
+        }
+      }
+
+      if (task.jiraIssueKey) {
+        const normKey = task.jiraIssueKey.trim().toUpperCase();
+        if (!ISSUE_KEY_EXACT_REGEX.test(normKey)) {
+          unmappable = true;
+        } else {
+          taskKeys.add(normKey);
+          keysNeeded.add(normKey);
+        }
+      }
+
+      return { task, taskKeys, unmappable };
+    });
+
+    const missingFromPrecheck = precheckedVisibleKeys
+      ? [...keysNeeded].filter((k) => !precheckedVisibleKeys.has(k))
+      : [...keysNeeded];
+
+    let visibleKeys: Set<string>;
+    if (precheckedVisibleKeys && missingFromPrecheck.length === 0) {
+      visibleKeys = precheckedVisibleKeys;
+    } else if (precheckedVisibleKeys) {
+      const checked = await this.checkVisibleIssueKeys(missingFromPrecheck, deadlineMs);
+      visibleKeys = new Set<string>([
+        ...precheckedVisibleKeys,
+        ...(checked ?? []),
+      ]);
+    } else {
+      visibleKeys =
+        (await this.checkVisibleIssueKeys([...keysNeeded], deadlineMs)) ??
+        new Set<string>();
+    }
+
+    if (!visibleKeys.has(rootKey)) {
+      return {
+        proposal: undefined,
+        hiddenTaskCount: proposal.tasks.length,
+        warnings: [HIDDEN_ITEMS_NOTE],
+      };
+    }
+
+    const visibleTasks = taskKeyRequirements
+      .filter(
+        ({ taskKeys, unmappable }) =>
+          !unmappable &&
+          taskKeys.size > 0 &&
+          [...taskKeys].every((k) => visibleKeys.has(k))
+      )
+      .map(({ task }) => task);
+
+    const hiddenTaskCount = proposal.tasks.length - visibleTasks.length;
+    if (visibleTasks.length === 0) {
+      return {
+        proposal: undefined,
+        hiddenTaskCount,
+        warnings: hiddenTaskCount > 0 ? [HIDDEN_ITEMS_NOTE] : [],
+      };
+    }
+
+    if (hiddenTaskCount === 0) {
+      return { proposal, hiddenTaskCount: 0, warnings: [] };
+    }
+
+    // Recompute status from visible tasks only so hidden task outcomes never leak.
+    const createdCount = visibleTasks.filter((t) => t.approvalState === 'CREATED').length;
+    const failedCount = visibleTasks.filter((t) => t.approvalState === 'FAILED').length;
+    const rejectedCount = visibleTasks.filter(
+      (t) => t.approvalState === 'REJECTED'
+    ).length;
+    const approvedCount = visibleTasks.filter(
+      (t) => t.approvalState === 'APPROVED'
+    ).length;
+    let status: RemediationProposalStatus = 'PENDING_APPROVAL';
+    if (rejectedCount === visibleTasks.length) {
+      status = 'REJECTED';
+    } else if (createdCount > 0 && createdCount === visibleTasks.length - rejectedCount) {
+      status = 'CREATED';
+    } else if (createdCount > 0) {
+      status = 'PARTIALLY_CREATED';
+    } else if (failedCount > 0) {
+      status = 'FAILED';
+    } else if (approvedCount > 0) {
+      status = 'APPROVED';
+    }
+
+    return {
+      proposal: {
+        ...proposal,
+        status,
+        tasks: visibleTasks,
+      },
+      hiddenTaskCount,
+      warnings: [HIDDEN_ITEMS_NOTE],
     };
   }
 
@@ -537,21 +960,17 @@ export class LiveProjectService {
     if (keysToCheck.size === 0) {
       return { evidence, hiddenCount: 0, warnings: [] };
     }
-    const visibleKeys = await this.jiraClient.filterVisibleIssueKeys([...keysToCheck], {
-      deadlineMs: this.nowFn() + this.timeBudgetMs,
-      nowFn: this.nowFn,
+    const visibleKeys =
+      (await this.checkVisibleIssueKeys([...keysToCheck])) ?? new Set<string>();
+    const visible = evidence.filter((ev) => {
+      const keys = this.extractIssueKeysFromEvidence(ev);
+      return keys.length > 0 && keys.every((k) => visibleKeys.has(k));
     });
-    const visible = evidence.filter((ev) =>
-      this.extractIssueKeysFromEvidence(ev).every((k) => visibleKeys.has(k))
-    );
     const hiddenCount = evidence.length - visible.length;
     return {
       evidence: visible,
       hiddenCount,
-      warnings:
-        hiddenCount > 0
-          ? ['Some items were hidden because you lack permission to view the linked Jira issue(s).']
-          : [],
+      warnings: hiddenCount > 0 ? [HIDDEN_ITEMS_NOTE] : [],
     };
   }
 }

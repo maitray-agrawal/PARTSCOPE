@@ -34,6 +34,7 @@ export const DEPENDENCY_RELATION_TYPES: readonly DependencyRelationType[] = [
   'INVESTIGATED_IN',
   'REPLACED_BY',
   'DEPENDS_ON',
+  'ASSOCIATED_WITH',
 ] as const;
 
 export const EVIDENCE_SOURCE_TYPES: readonly EvidenceSourceType[] = [
