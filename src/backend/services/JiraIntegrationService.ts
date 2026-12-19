@@ -1,5 +1,6 @@
 import api, { route } from '@forge/api';
 import type { JiraIssueLinkRecord, JiraIssueRecord } from '../../engine/LiveJiraGraphBuilder';
+import { SAFE_OPERATION_TIME_BUDGET_MS } from '../../shared/constants';
 import { PartscopeError } from '../errors';
 
 export interface CreateJiraIssueInput {
@@ -71,7 +72,11 @@ export interface JiraClient {
   ): Promise<JiraProjectIssuesFetchResult>;
   filterVisibleIssueKeys?(
     issueKeys: string[],
-    options?: { deadlineMs?: number; nowFn?: () => number }
+    options?: {
+      deadlineMs?: number;
+      nowFn?: () => number;
+      perRequestTimeoutMs?: number;
+    }
   ): Promise<Set<string>>;
   listIssueLinkTypes?(): Promise<JiraIssueLinkTypeSummary[]>;
   createIssueLink?(input: {
@@ -99,6 +104,7 @@ export type JiraRequestExecutor = (
     method: 'GET' | 'POST';
     headers: Record<string, string>;
     body?: string;
+    signal?: AbortSignal;
   }
 ) => Promise<JiraHttpResponse>;
 
@@ -106,6 +112,7 @@ export interface JiraIntegrationOptions {
   delayFn?: (ms: number) => Promise<void>;
   maxRetries?: number;
   baseRetryDelayMs?: number;
+  perRequestTimeoutMs?: number;
 }
 
 const PROJECT_KEY_REGEX = /^[A-Z][A-Z0-9_]{0,19}$/;
@@ -122,6 +129,43 @@ const DEFAULT_MAX_PROJECTS = 100;
 const DEFAULT_MAX_RETRIES = 3;
 const DEFAULT_BASE_RETRY_DELAY_MS = 250;
 const MAX_RETRY_WAIT_MS = 5000;
+const DEFAULT_VISIBILITY_TIMEOUT_MS = 4_000;
+
+interface RequestControlOptions {
+  timeoutMs?: number;
+  deadlineMs?: number;
+  nowFn?: () => number;
+}
+
+class RequestTimeoutError extends Error {
+  constructor(label: string, timeoutMs: number) {
+    super(`Timed out after ${timeoutMs}ms ${label}.`);
+    this.name = 'RequestTimeoutError';
+  }
+}
+
+async function runWithTimeout<T>(
+  operation: (signal?: AbortSignal) => Promise<T>,
+  timeoutMs: number,
+  label: string
+): Promise<T> {
+  const controller =
+    typeof AbortController !== 'undefined' ? new AbortController() : undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller?.abort();
+      reject(new RequestTimeoutError(label, timeoutMs));
+    }, timeoutMs);
+  });
+  try {
+    return await Promise.race([operation(controller?.signal), timeoutPromise]);
+  } finally {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
+  }
+}
 
 export function escapeJqlString(value: string): string {
   return value
@@ -289,6 +333,7 @@ export class JiraIntegrationService implements JiraClient {
   private readonly delayFn: (ms: number) => Promise<void>;
   private readonly maxRetries: number;
   private readonly baseRetryDelayMs: number;
+  private readonly perRequestTimeoutMs: number;
 
   constructor(
     executor?: JiraRequestExecutor,
@@ -303,6 +348,8 @@ export class JiraIntegrationService implements JiraClient {
     this.maxRetries = options?.maxRetries ?? DEFAULT_MAX_RETRIES;
     this.baseRetryDelayMs =
       options?.baseRetryDelayMs ?? DEFAULT_BASE_RETRY_DELAY_MS;
+    this.perRequestTimeoutMs =
+      options?.perRequestTimeoutMs ?? DEFAULT_VISIBILITY_TIMEOUT_MS;
   }
 
   private async requestWithRetry(
@@ -313,18 +360,68 @@ export class JiraIntegrationService implements JiraClient {
       body?: string;
     },
     operationLabel: string,
-    mode: 'IDEMPOTENT_READ' | 'RATE_LIMIT_ONLY' = 'IDEMPOTENT_READ'
+    mode: 'IDEMPOTENT_READ' | 'RATE_LIMIT_ONLY' = 'IDEMPOTENT_READ',
+    control?: RequestControlOptions
   ): Promise<JiraHttpResponse> {
+    const nowFn = control?.nowFn ?? (() => Date.now());
     let lastError: unknown;
     for (let attempt = 0; attempt <= this.maxRetries; attempt += 1) {
+      const remainingBudget =
+        control?.deadlineMs !== undefined
+          ? control.deadlineMs - nowFn()
+          : undefined;
+      if (remainingBudget !== undefined && remainingBudget <= 0) {
+        throw new PartscopeError(
+          'JIRA_API_ERROR',
+          `Deadline exceeded before ${operationLabel}.`
+        );
+      }
+
       let response: JiraHttpResponse;
       try {
-        response = await this.executeRequest(path, init);
+        const effectiveTimeoutMs =
+          control?.timeoutMs !== undefined && remainingBudget !== undefined
+            ? Math.max(1, Math.min(control.timeoutMs, remainingBudget))
+            : control?.timeoutMs !== undefined
+              ? Math.max(1, control.timeoutMs)
+              : remainingBudget !== undefined
+                ? Math.max(1, remainingBudget)
+                : undefined;
+
+        if (effectiveTimeoutMs !== undefined) {
+          response = await runWithTimeout(
+            (signal) =>
+              this.executeRequest(path, signal ? { ...init, signal } : init),
+            effectiveTimeoutMs,
+            operationLabel
+          );
+        } else {
+          response = await this.executeRequest(path, init);
+        }
       } catch (err) {
         lastError = err;
+        // Fail fast on per-request timeout so callers can fall back or stop before deadline.
+        if (err instanceof RequestTimeoutError) {
+          throw new PartscopeError(
+            'JIRA_API_ERROR',
+            `Request timed out ${operationLabel}.`,
+            { cause: err.message }
+          );
+        }
         // Never retry ambiguous network failures on non-idempotent POST createIssue.
         if (mode === 'IDEMPOTENT_READ' && attempt < this.maxRetries) {
-          await this.delayFn(this.baseRetryDelayMs * Math.pow(2, attempt));
+          const retryWaitMs = this.baseRetryDelayMs * Math.pow(2, attempt);
+          if (
+            control?.deadlineMs !== undefined &&
+            nowFn() + retryWaitMs >= control.deadlineMs
+          ) {
+            throw new PartscopeError(
+              'JIRA_API_ERROR',
+              `Deadline exceeded while retrying ${operationLabel}.`,
+              { cause: lastError instanceof Error ? lastError.message : String(lastError) }
+            );
+          }
+          await this.delayFn(retryWaitMs);
           continue;
         }
         throw new PartscopeError(
@@ -344,6 +441,12 @@ export class JiraIntegrationService implements JiraClient {
 
       if (retryable && attempt < this.maxRetries) {
         const waitMs = parseRetryDelayMs(response, attempt, this.baseRetryDelayMs);
+        if (
+          control?.deadlineMs !== undefined &&
+          nowFn() + waitMs >= control.deadlineMs
+        ) {
+          return response;
+        }
         await this.delayFn(waitMs);
         continue;
       }
@@ -1457,10 +1560,11 @@ export class JiraIntegrationService implements JiraClient {
   /**
    * Checks a single issue key via `GET /rest/api/3/issue/{key}?fields=id` (api.asUser()).
    * Returns 'visible' on 200, 'hidden' on 403/404, and 'failed' (treated as hidden) on
-   * any other status or transport error. Retries HTTP 429 only via `requestWithRetry`.
+   * any other status, timeout, or transport error. Retries HTTP 429 only.
    */
   private async checkSingleIssueVisibility(
-    key: string
+    key: string,
+    control: RequestControlOptions
   ): Promise<'visible' | 'hidden' | 'failed'> {
     try {
       const response = await this.requestWithRetry(
@@ -1471,11 +1575,27 @@ export class JiraIntegrationService implements JiraClient {
             Accept: 'application/json',
           },
         },
-        'verifying Jira issue visibility'
+        'verifying Jira issue visibility',
+        'RATE_LIMIT_ONLY',
+        control
       );
       if (response.status === 200) {
         try {
-          const body = (await response.json()) as { id?: unknown; key?: unknown } | null;
+          const remaining =
+            control.deadlineMs !== undefined
+              ? control.deadlineMs - (control.nowFn ?? (() => Date.now()))()
+              : control.timeoutMs;
+          const jsonTimeout =
+            remaining !== undefined && control.timeoutMs !== undefined
+              ? Math.max(1, Math.min(control.timeoutMs, remaining))
+              : control.timeoutMs !== undefined
+                ? Math.max(1, control.timeoutMs)
+                : remaining !== undefined
+                  ? Math.max(1, remaining)
+                  : undefined;
+          const body = (jsonTimeout !== undefined
+            ? await runWithTimeout(() => response.json(), jsonTimeout, 'parsing Jira issue visibility')
+            : await response.json()) as { id?: unknown; key?: unknown } | null;
           if (!body || typeof body !== 'object') return 'failed';
           return 'visible';
         } catch {
@@ -1492,13 +1612,18 @@ export class JiraIntegrationService implements JiraClient {
   /**
    * Re-verifies issue-level visibility for the calling user (api.asUser()) using
    * strongly consistent `POST /rest/api/3/issue/bulkfetch` (avoids JQL index lag).
-   * If bulkfetch fails with a non-2xx status, unexpected body shape, or thrown error,
+   * If bulkfetch fails with a non-2xx status, unexpected body shape, timeout, or thrown error,
    * falls back to per-key `GET /rest/api/3/issue/{key}?fields=id` (concurrency <= 5,
-   * memoized within this call, 429 retry only). Fails closed on any error/timeout.
+   * memoized within this call, 429 retry only). Enforces a per-request timeout and an
+   * overall deadline bounded by `SAFE_OPERATION_TIME_BUDGET_MS`. Fails closed on any error/timeout.
    */
   public async filterVisibleIssueKeys(
     issueKeys: string[],
-    options?: { deadlineMs?: number; nowFn?: () => number }
+    options?: {
+      deadlineMs?: number;
+      nowFn?: () => number;
+      perRequestTimeoutMs?: number;
+    }
   ): Promise<Set<string>> {
     const ISSUE_KEY_REGEX = /^[A-Z][A-Z0-9_]{0,19}-\d{1,10}$/;
     const uniqueKeys = [
@@ -1512,7 +1637,15 @@ export class JiraIntegrationService implements JiraClient {
     if (uniqueKeys.length === 0) return visible;
 
     const nowFn = options?.nowFn ?? (() => Date.now());
-    const deadlineMs = options?.deadlineMs;
+    const deadlineMs =
+      options?.deadlineMs ?? nowFn() + SAFE_OPERATION_TIME_BUDGET_MS;
+    const perRequestTimeoutMs =
+      options?.perRequestTimeoutMs ?? this.perRequestTimeoutMs;
+    const control: RequestControlOptions = {
+      timeoutMs: perRequestTimeoutMs,
+      deadlineMs,
+      nowFn,
+    };
     const chunkSize = 100;
     const fallbackConcurrency = 5;
     const localMemo = new Map<string, 'visible' | 'hidden' | 'failed'>();
@@ -1523,12 +1656,16 @@ export class JiraIntegrationService implements JiraClient {
     let lastBulkStatus: string | number = 'none';
 
     const runGetFallback = async (keys: string[]) => {
+      if (nowFn() >= deadlineMs) {
+        deadlineHit = true;
+        return;
+      }
       usedFallback = true;
       let cursor = 0;
       const workerCount = Math.min(fallbackConcurrency, keys.length);
       const workers = Array.from({ length: workerCount }, async () => {
         while (cursor < keys.length) {
-          if (deadlineMs !== undefined && nowFn() >= deadlineMs) {
+          if (nowFn() >= deadlineMs) {
             deadlineHit = true;
             break;
           }
@@ -1540,7 +1677,7 @@ export class JiraIntegrationService implements JiraClient {
             if (cached === 'visible') visible.add(key);
             continue;
           }
-          const outcome = await this.checkSingleIssueVisibility(key);
+          const outcome = await this.checkSingleIssueVisibility(key, control);
           localMemo.set(key, outcome);
           if (outcome === 'visible') {
             visible.add(key);
@@ -1553,7 +1690,7 @@ export class JiraIntegrationService implements JiraClient {
     };
 
     for (let i = 0; i < uniqueKeys.length; i += chunkSize) {
-      if (deadlineMs !== undefined && nowFn() >= deadlineMs) {
+      if (nowFn() >= deadlineMs) {
         deadlineHit = true;
         break;
       }
@@ -1575,10 +1712,19 @@ export class JiraIntegrationService implements JiraClient {
               fieldsByKeys: false,
             }),
           },
-          'verifying Jira issue visibility'
+          'verifying Jira issue visibility',
+          'IDEMPOTENT_READ',
+          control
         );
-      } catch {
-        lastBulkStatus = 'throw';
+      } catch (err) {
+        const isTimeout =
+          err instanceof PartscopeError &&
+          /timed out|deadline/i.test(err.message);
+        lastBulkStatus = isTimeout ? 'timeout' : 'throw';
+        if (nowFn() >= deadlineMs) {
+          deadlineHit = true;
+          break;
+        }
         await runGetFallback(chunk);
         continue;
       }
@@ -1591,9 +1737,19 @@ export class JiraIntegrationService implements JiraClient {
 
       let parsed: unknown;
       try {
-        parsed = await response.json();
-      } catch {
-        lastBulkStatus = 'malformed_json';
+        const remaining = Math.max(1, deadlineMs - nowFn());
+        parsed = await runWithTimeout(
+          () => response.json(),
+          Math.max(1, Math.min(perRequestTimeoutMs, remaining)),
+          'parsing Jira bulkfetch visibility'
+        );
+      } catch (err) {
+        lastBulkStatus =
+          err instanceof RequestTimeoutError ? 'timeout' : 'malformed_json';
+        if (nowFn() >= deadlineMs) {
+          deadlineHit = true;
+          break;
+        }
         await runGetFallback(chunk);
         continue;
       }
