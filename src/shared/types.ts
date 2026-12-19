@@ -98,6 +98,7 @@ export interface EngineeringChange {
   changeReference: string;
   supplier: string;
   oldComponentId: string;
+  rootIssueKey?: string;
   proposedComponentId: string;
   summary: string;
   status: EngineeringChangeStatus;
@@ -173,6 +174,7 @@ export interface Assessment {
   mode?: AnalysisDataMode;
   projectKey?: string;
   rootComponentId: string;
+  rootIssueKey?: string;
   analyzedAt: string;
   findings: ImpactFinding[];
   evidence: Evidence[];

@@ -217,6 +217,10 @@ export class ChangeService {
       scan.response.project.key,
       validated.oldComponentId
     );
+    const rootIssueKey = this.liveProjectService.resolveRootIssueKeyFromBundle(
+      scan.bundle,
+      rootNode
+    );
 
     if (
       validated.proposedComponentId.toUpperCase() === rootNode.id.toUpperCase() ||
@@ -240,6 +244,7 @@ export class ChangeService {
       changeReference: validated.changeReference,
       supplier: validated.supplier,
       oldComponentId: rootNode.id,
+      ...(rootIssueKey ? { rootIssueKey } : {}),
       proposedComponentId: validated.proposedComponentId,
       summary: validated.summary,
       status: 'DRAFT',

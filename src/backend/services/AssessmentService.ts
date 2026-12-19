@@ -232,6 +232,7 @@ export class AssessmentService {
 
     let dataset: DependencyDataset;
     let rootComponent: ImpactNode;
+    let rootIssueKey: string | undefined = change.rootIssueKey;
     let sourceWarnings: string[] = [];
 
     if (mode === 'LIVE') {
@@ -249,6 +250,7 @@ export class AssessmentService {
       });
       dataset = prepared.dataset;
       rootComponent = prepared.rootComponent;
+      rootIssueKey = prepared.rootIssueKey ?? change.rootIssueKey;
       sourceWarnings = prepared.warnings;
     } else {
       const resolved = await this.componentService.resolveChangeComponents(
@@ -306,6 +308,7 @@ export class AssessmentService {
       mode,
       ...(change.projectKey ? { projectKey: change.projectKey } : {}),
       rootComponentId: rootComponent.id,
+      ...(rootIssueKey ? { rootIssueKey } : {}),
       analyzedAt: new Date().toISOString(),
       findings: evaluated.findings,
       evidence: evaluated.evidence,

@@ -273,7 +273,12 @@ export class RovoIntegrationService {
 
   private async verifyLiveProjectAccess(
     assessment: Assessment,
-    trustedAccountId?: string
+    trustedAccountId?: string,
+    memos?: {
+      projectAccessMemo: Map<string, boolean>;
+      visibilityMemo: Map<string, boolean>;
+      fallbackRootIssueKey?: string;
+    }
   ): Promise<void> {
     if (assessment.mode !== 'LIVE') {
       return;
@@ -283,35 +288,53 @@ export class RovoIntegrationService {
       // Fail closed and return the same shape as NOT_FOUND so existence is not revealed.
       throw this.createNoAccessOrNotFoundError(assessment.changeId);
     }
-    try {
-      await this.liveProjectService.verifyProjectAccess(assessment.projectKey);
-    } catch {
-      throw this.createNoAccessOrNotFoundError(assessment.changeId);
-    }
-    const rootKey = this.liveProjectService.extractRootJiraIssueKey(
-      assessment.rootComponentId
-    );
-    const checked = rootKey
-      ? await this.liveProjectService.checkVisibleIssueKeys([rootKey])
-      : null;
-    if (checked !== null && (!rootKey || !checked.has(rootKey))) {
-      throw this.createNoAccessOrNotFoundError(assessment.changeId);
-    }
-    // If filterVisibleIssueKeys exists but rootKey is unmappable, fail closed.
-    if (!rootKey) {
-      const probe = await this.liveProjectService.checkVisibleIssueKeys([]);
-      if (probe !== null) {
-        throw this.createNoAccessOrNotFoundError(assessment.changeId);
+    const projectKey = assessment.projectKey.trim().toUpperCase();
+    let projectAllowed: boolean;
+    if (memos?.projectAccessMemo.has(projectKey)) {
+      projectAllowed = Boolean(memos.projectAccessMemo.get(projectKey));
+    } else {
+      try {
+        await this.liveProjectService.verifyProjectAccess(projectKey);
+        projectAllowed = true;
+      } catch {
+        projectAllowed = false;
       }
+      memos?.projectAccessMemo.set(projectKey, projectAllowed);
+    }
+    if (!projectAllowed) {
+      throw this.createNoAccessOrNotFoundError(assessment.changeId);
+    }
+    if (!this.liveProjectService.hasIssueVisibilityCheck()) {
+      return;
+    }
+    const rootKey = this.liveProjectService.resolveEffectiveRootIssueKey(
+      assessment,
+      memos?.fallbackRootIssueKey
+    );
+    if (!rootKey) {
+      throw this.createNoAccessOrNotFoundError(assessment.changeId);
+    }
+    const checked = await this.liveProjectService.checkVisibleIssueKeys(
+      [rootKey],
+      undefined,
+      memos?.visibilityMemo
+    );
+    if (!checked || !checked.has(rootKey)) {
+      throw this.createNoAccessOrNotFoundError(assessment.changeId);
     }
   }
 
   private async canAccessAssessment(
     assessment: Assessment,
-    trustedAccountId?: string
+    trustedAccountId?: string,
+    memos?: {
+      projectAccessMemo: Map<string, boolean>;
+      visibilityMemo: Map<string, boolean>;
+      fallbackRootIssueKey?: string;
+    }
   ): Promise<boolean> {
     try {
-      await this.verifyLiveProjectAccess(assessment, trustedAccountId);
+      await this.verifyLiveProjectAccess(assessment, trustedAccountId, memos);
       return true;
     } catch {
       return false;
@@ -320,12 +343,21 @@ export class RovoIntegrationService {
 
   private async resolveAnalyzedAssessment(
     queryRaw: string,
-    trustedAccountId?: string
+    trustedAccountId?: string,
+    memos?: {
+      projectAccessMemo: Map<string, boolean>;
+      visibilityMemo: Map<string, boolean>;
+    }
   ): Promise<{
     assessment: Assessment;
     computedOnDemand: boolean;
+    fallbackRootIssueKey?: string;
     resolutionNotes?: string[];
   }> {
+    const reqMemos = memos ?? {
+      projectAccessMemo: new Map<string, boolean>(),
+      visibilityMemo: new Map<string, boolean>(),
+    };
     const query = typeof queryRaw === 'string' ? queryRaw.trim() : '';
     if (query.length > 128) {
       throw new PartscopeError('VALIDATION_ERROR', 'Valid changeId is required.');
@@ -337,8 +369,20 @@ export class RovoIntegrationService {
     if (!isLatestRequest) {
       const direct = await this.assessmentService.findAssessmentOptional(query);
       if (direct) {
-        await this.verifyLiveProjectAccess(direct, trustedAccountId);
-        return { assessment: direct, computedOnDemand: false };
+        let fallbackRootIssueKey: string | undefined;
+        if (direct.mode === 'LIVE' && !direct.rootIssueKey && this.changeService) {
+          try {
+            const parent = await this.changeService.getChange(direct.changeId);
+            fallbackRootIssueKey = parent.rootIssueKey;
+          } catch {
+            fallbackRootIssueKey = undefined;
+          }
+        }
+        await this.verifyLiveProjectAccess(direct, trustedAccountId, {
+          ...reqMemos,
+          fallbackRootIssueKey,
+        });
+        return { assessment: direct, computedOnDemand: false, fallbackRootIssueKey };
       }
     }
 
@@ -374,7 +418,13 @@ export class RovoIntegrationService {
       );
       const accessibleResolved = [];
       for (const item of allResolved) {
-        if (item.assessment && (await this.canAccessAssessment(item.assessment, trustedAccountId))) {
+        if (
+          item.assessment &&
+          (await this.canAccessAssessment(item.assessment, trustedAccountId, {
+            ...reqMemos,
+            fallbackRootIssueKey: item.change.rootIssueKey,
+          }))
+        ) {
           accessibleResolved.push(item);
         }
       }
@@ -383,6 +433,7 @@ export class RovoIntegrationService {
         return {
           assessment: accessibleResolved[0].assessment,
           computedOnDemand: false,
+          fallbackRootIssueKey: accessibleResolved[0].change.rootIssueKey,
           ...(others.length > 0
             ? {
                 resolutionNotes: [
@@ -404,12 +455,22 @@ export class RovoIntegrationService {
       const analyzed = resolved.filter((r) => Boolean(r.assessment));
       const accessible = [];
       for (const item of analyzed) {
-        if (item.assessment && (await this.canAccessAssessment(item.assessment, trustedAccountId))) {
+        if (
+          item.assessment &&
+          (await this.canAccessAssessment(item.assessment, trustedAccountId, {
+            ...reqMemos,
+            fallbackRootIssueKey: item.change.rootIssueKey,
+          }))
+        ) {
           accessible.push(item);
         }
       }
       if (accessible.length === 1 && accessible[0].assessment) {
-        return { assessment: accessible[0].assessment, computedOnDemand: false };
+        return {
+          assessment: accessible[0].assessment,
+          computedOnDemand: false,
+          fallbackRootIssueKey: accessible[0].change.rootIssueKey,
+        };
       }
       if (accessible.length > 1) {
         throw new PartscopeError(
@@ -446,12 +507,22 @@ export class RovoIntegrationService {
       const analyzed = resolved.filter((r) => Boolean(r.assessment));
       const accessible = [];
       for (const item of analyzed) {
-        if (item.assessment && (await this.canAccessAssessment(item.assessment, trustedAccountId))) {
+        if (
+          item.assessment &&
+          (await this.canAccessAssessment(item.assessment, trustedAccountId, {
+            ...reqMemos,
+            fallbackRootIssueKey: item.change.rootIssueKey,
+          }))
+        ) {
           accessible.push(item);
         }
       }
       if (accessible.length === 1 && accessible[0].assessment) {
-        return { assessment: accessible[0].assessment, computedOnDemand: false };
+        return {
+          assessment: accessible[0].assessment,
+          computedOnDemand: false,
+          fallbackRootIssueKey: accessible[0].change.rootIssueKey,
+        };
       }
       if (accessible.length > 1) {
         throw new PartscopeError(
@@ -479,7 +550,13 @@ export class RovoIntegrationService {
       );
       const accessible = [];
       for (const item of projectAnalyzed) {
-        if (item.assessment && (await this.canAccessAssessment(item.assessment, trustedAccountId))) {
+        if (
+          item.assessment &&
+          (await this.canAccessAssessment(item.assessment, trustedAccountId, {
+            ...reqMemos,
+            fallbackRootIssueKey: item.change.rootIssueKey,
+          }))
+        ) {
           accessible.push(item);
         }
       }
@@ -488,6 +565,7 @@ export class RovoIntegrationService {
         return {
           assessment: accessible[0].assessment,
           computedOnDemand: false,
+          fallbackRootIssueKey: accessible[0].change.rootIssueKey,
           ...(others.length > 0
             ? {
                 resolutionNotes: [
@@ -512,7 +590,8 @@ export class RovoIntegrationService {
       const asm = pair.assessment!;
       if (
         asm.rootComponentId.toUpperCase() === upperQuery ||
-        normalizeCompactIdentifier(asm.rootComponentId) === compactQuery
+        normalizeCompactIdentifier(asm.rootComponentId) === compactQuery ||
+        (asm.rootIssueKey ?? pair.change.rootIssueKey ?? '').toUpperCase() === upperQuery
       ) {
         return true;
       }
@@ -526,12 +605,22 @@ export class RovoIntegrationService {
     if (findingMatches.length > 0) {
       const accessibleMatches = [];
       for (const m of findingMatches) {
-        if (m.assessment && (await this.canAccessAssessment(m.assessment, trustedAccountId))) {
+        if (
+          m.assessment &&
+          (await this.canAccessAssessment(m.assessment, trustedAccountId, {
+            ...reqMemos,
+            fallbackRootIssueKey: m.change.rootIssueKey,
+          }))
+        ) {
           accessibleMatches.push(m);
         }
       }
       if (accessibleMatches.length === 1 && accessibleMatches[0].assessment) {
-        return { assessment: accessibleMatches[0].assessment, computedOnDemand: false };
+        return {
+          assessment: accessibleMatches[0].assessment,
+          computedOnDemand: false,
+          fallbackRootIssueKey: accessibleMatches[0].change.rootIssueKey,
+        };
       }
       if (accessibleMatches.length > 1) {
         throw new PartscopeError(
@@ -559,7 +648,13 @@ export class RovoIntegrationService {
 
     const accessibleIds: string[] = [];
     for (const p of allAnalyzed) {
-      if (p.assessment && (await this.canAccessAssessment(p.assessment, trustedAccountId))) {
+      if (
+        p.assessment &&
+        (await this.canAccessAssessment(p.assessment, trustedAccountId, {
+          ...reqMemos,
+          fallbackRootIssueKey: p.change.rootIssueKey,
+        }))
+      ) {
         accessibleIds.push(p.change.id);
       }
       if (accessibleIds.length >= 10) break;
@@ -572,7 +667,15 @@ export class RovoIntegrationService {
     changeId: string,
     trustedAccountId?: string
   ): Promise<RovoContextInvestigation> {
-    const resolved = await this.resolveAnalyzedAssessment(changeId, trustedAccountId);
+    const reqMemos = {
+      projectAccessMemo: new Map<string, boolean>(),
+      visibilityMemo: new Map<string, boolean>(),
+    };
+    const resolved = await this.resolveAnalyzedAssessment(
+      changeId,
+      trustedAccountId,
+      reqMemos
+    );
     let assessment = resolved.assessment;
     let visibleKeys: Set<string> | null = null;
     const extraNotes: string[] = [...(resolved.resolutionNotes ?? [])];
@@ -583,7 +686,12 @@ export class RovoIntegrationService {
       }
       const auth = await this.liveProjectService.authorizeAndRedactAssessment(
         resolved.assessment,
-        { trustedAccountId, requireTrustedAccountId: true }
+        {
+          trustedAccountId,
+          requireTrustedAccountId: true,
+          fallbackRootIssueKey: resolved.fallbackRootIssueKey,
+          visibilityMemo: reqMemos.visibilityMemo,
+        }
       );
       if (!auth.authorized) {
         throw this.createNoAccessOrNotFoundError(changeId);
@@ -601,7 +709,10 @@ export class RovoIntegrationService {
       const remRedacted = await this.liveProjectService.redactRemediationProposalForCaller(
         rawProposal,
         resolved.assessment,
-        visibleKeys
+        visibleKeys,
+        undefined,
+        resolved.fallbackRootIssueKey,
+        reqMemos.visibilityMemo
       );
       proposal = remRedacted.proposal;
       for (const w of remRedacted.warnings) {
@@ -622,7 +733,15 @@ export class RovoIntegrationService {
     evidenceId?: string,
     trustedAccountId?: string
   ): Promise<RovoEvidenceActionResponse> {
-    const resolved = await this.resolveAnalyzedAssessment(changeId, trustedAccountId);
+    const reqMemos = {
+      projectAccessMemo: new Map<string, boolean>(),
+      visibilityMemo: new Map<string, boolean>(),
+    };
+    const resolved = await this.resolveAnalyzedAssessment(
+      changeId,
+      trustedAccountId,
+      reqMemos
+    );
     let resolvedAssessment = resolved.assessment;
     if (resolved.assessment.mode === 'LIVE') {
       if (!this.liveProjectService) {
@@ -630,7 +749,12 @@ export class RovoIntegrationService {
       }
       const auth = await this.liveProjectService.authorizeAndRedactAssessment(
         resolved.assessment,
-        { trustedAccountId, requireTrustedAccountId: true }
+        {
+          trustedAccountId,
+          requireTrustedAccountId: true,
+          fallbackRootIssueKey: resolved.fallbackRootIssueKey,
+          visibilityMemo: reqMemos.visibilityMemo,
+        }
       );
       if (!auth.authorized) {
         throw this.createNoAccessOrNotFoundError(changeId);
@@ -722,7 +846,15 @@ export class RovoIntegrationService {
     changeId: string,
     trustedAccountId?: string
   ): Promise<RovoRemediationActionResponse> {
-    const resolved = await this.resolveAnalyzedAssessment(changeId, trustedAccountId);
+    const reqMemos = {
+      projectAccessMemo: new Map<string, boolean>(),
+      visibilityMemo: new Map<string, boolean>(),
+    };
+    const resolved = await this.resolveAnalyzedAssessment(
+      changeId,
+      trustedAccountId,
+      reqMemos
+    );
     let resolvedAssessment = resolved.assessment;
     let visibleKeys: Set<string> | null = null;
     if (resolved.assessment.mode === 'LIVE') {
@@ -731,7 +863,12 @@ export class RovoIntegrationService {
       }
       const auth = await this.liveProjectService.authorizeAndRedactAssessment(
         resolved.assessment,
-        { trustedAccountId, requireTrustedAccountId: true }
+        {
+          trustedAccountId,
+          requireTrustedAccountId: true,
+          fallbackRootIssueKey: resolved.fallbackRootIssueKey,
+          visibilityMemo: reqMemos.visibilityMemo,
+        }
       );
       if (!auth.authorized) {
         throw this.createNoAccessOrNotFoundError(changeId);
@@ -750,7 +887,10 @@ export class RovoIntegrationService {
       const remRedacted = await this.liveProjectService.redactRemediationProposalForCaller(
         rawProposal,
         resolved.assessment,
-        visibleKeys
+        visibleKeys,
+        undefined,
+        resolved.fallbackRootIssueKey,
+        reqMemos.visibilityMemo
       );
       proposal = remRedacted.proposal;
       if (remRedacted.hiddenTaskCount > 0) {

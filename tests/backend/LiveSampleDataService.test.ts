@@ -263,6 +263,22 @@ function createSimulatedJiraHarness(options?: {
       return jsonResponse(201, {});
     }
 
+    if (method === 'POST' && rawUrl.endsWith('/rest/api/3/issue/bulkfetch')) {
+      const payload = JSON.parse(init?.body ?? '{}') as { issueIdsOrKeys?: string[] };
+      const requested = payload.issueIdsOrKeys ?? [];
+      const found = [];
+      const errors = [];
+      for (const idOrKey of requested) {
+        const match = issues.find((i) => i.key === idOrKey || i.id === idOrKey);
+        if (match) {
+          found.push({ id: match.id, key: match.key });
+        } else {
+          errors.push({ issueIdOrKey: idOrKey, errorCode: 404, message: 'Not found' });
+        }
+      }
+      return jsonResponse(200, { issues: found, issueErrors: errors });
+    }
+
     return jsonResponse(404, { errorMessages: [`Unhandled mock route ${method} ${rawUrl}`] });
   };
 

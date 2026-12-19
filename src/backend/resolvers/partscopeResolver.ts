@@ -338,9 +338,24 @@ export function createPartscopeHandlers(container: PartscopeContainer) {
           } catch {
             throw new PartscopeError('NOT_FOUND', notFoundMsg);
           }
+          let fallbackRootIssueKey: string | undefined;
+          if (!rawAssessment.rootIssueKey) {
+            try {
+              const parentChange = await container.changeService.getChange(
+                rawAssessment.changeId
+              );
+              fallbackRootIssueKey = parentChange.rootIssueKey;
+            } catch {
+              fallbackRootIssueKey = undefined;
+            }
+          }
           const auth = await container.liveProjectService.authorizeAndRedactAssessment(
             rawAssessment,
-            { trustedAccountId: callerAccountId, requireTrustedAccountId: true }
+            {
+              trustedAccountId: callerAccountId,
+              requireTrustedAccountId: true,
+              fallbackRootIssueKey,
+            }
           );
           if (!auth.authorized) {
             throw new PartscopeError('NOT_FOUND', notFoundMsg);

@@ -358,6 +358,64 @@ export class LiveProjectService {
     return matches[0];
   }
 
+  public hasIssueVisibilityCheck(): boolean {
+    return Boolean(this.jiraClient.filterVisibleIssueKeys);
+  }
+
+  /**
+   * Resolves the authoritative Jira issue key backing a LIVE root node (supports
+   * JIRA_ISSUE nodes directly, plus PART_TOKEN / JIRA_COMPONENT candidate nodes).
+   */
+  public resolveRootIssueKeyFromBundle(
+    bundle: LiveProjectGraphBundle,
+    rootNode: ImpactNode
+  ): string | undefined {
+    const metaKey = rootNode.metadata?.jiraKey;
+    if (typeof metaKey === 'string' && ISSUE_KEY_EXACT_REGEX.test(metaKey.trim().toUpperCase())) {
+      return metaKey.trim().toUpperCase();
+    }
+    const direct = this.extractRootJiraIssueKey(rootNode.id);
+    if (direct) return direct;
+
+    const candidate = bundle.candidates.find(
+      (c) =>
+        (c.id === rootNode.id || c.code.toUpperCase() === rootNode.code.toUpperCase()) &&
+        typeof c.issueKey === 'string' &&
+        ISSUE_KEY_EXACT_REGEX.test(c.issueKey.trim().toUpperCase())
+    );
+    if (candidate?.issueKey) {
+      return candidate.issueKey.trim().toUpperCase();
+    }
+
+    const linkedKeys: string[] = [];
+    for (const dep of bundle.dataset.dependencies) {
+      if (dep.sourceId !== rootNode.id) continue;
+      const targetKey = this.extractRootJiraIssueKey(dep.targetId);
+      if (targetKey && bundle.issuesByKey[targetKey]) {
+        linkedKeys.push(targetKey);
+      }
+    }
+    linkedKeys.sort();
+    return linkedKeys[0];
+  }
+
+  public resolveEffectiveRootIssueKey(
+    record: { rootIssueKey?: string; rootComponentId?: string; oldComponentId?: string },
+    fallbackRootIssueKey?: string
+  ): string | null {
+    const candidates = [
+      record.rootIssueKey,
+      fallbackRootIssueKey,
+      record.rootComponentId,
+      record.oldComponentId,
+    ];
+    for (const raw of candidates) {
+      const key = this.extractRootJiraIssueKey(raw);
+      if (key) return key;
+    }
+    return null;
+  }
+
   public async prepareLiveAssessmentInput(params: {
     projectKey: string;
     oldComponentId: string;
@@ -367,6 +425,7 @@ export class LiveProjectService {
   }): Promise<{
     dataset: DependencyDataset;
     rootComponent: ImpactNode;
+    rootIssueKey?: string;
     warnings: string[];
   }> {
     const scan = await this.scanProject(
@@ -383,6 +442,7 @@ export class LiveProjectService {
       scan.response.project.key,
       params.oldComponentId
     );
+    const rootIssueKey = this.resolveRootIssueKeyFromBundle(scan.bundle, rootComponent);
 
     const focusedDataset = buildFocusedLiveDataset(
       scan.bundle,
@@ -401,6 +461,7 @@ export class LiveProjectService {
     return {
       dataset: focusedDataset,
       rootComponent,
+      ...(rootIssueKey ? { rootIssueKey } : {}),
       warnings: scan.response.warnings,
     };
   }
@@ -466,7 +527,8 @@ export class LiveProjectService {
    */
   public async checkVisibleIssueKeys(
     issueKeys: readonly string[],
-    deadlineMs?: number
+    deadlineMs?: number,
+    requestMemo?: Map<string, boolean>
   ): Promise<Set<string> | null> {
     if (!this.jiraClient.filterVisibleIssueKeys) {
       return null;
@@ -479,26 +541,44 @@ export class LiveProjectService {
       ),
     ];
     if (unique.length === 0) return new Set<string>();
+
+    const visible = new Set<string>();
+    const toFetch: string[] = [];
+    for (const k of unique) {
+      if (requestMemo?.has(k)) {
+        if (requestMemo.get(k)) visible.add(k);
+      } else {
+        toFetch.push(k);
+      }
+    }
+    if (toFetch.length === 0) return visible;
+
     const effectiveDeadline = deadlineMs ?? this.nowFn() + this.timeBudgetMs;
     if (this.nowFn() >= effectiveDeadline) {
-      return new Set<string>();
+      return visible;
     }
     try {
-      const result = await this.jiraClient.filterVisibleIssueKeys(unique, {
+      const result = await this.jiraClient.filterVisibleIssueKeys(toFetch, {
         deadlineMs: effectiveDeadline,
         nowFn: this.nowFn,
       });
       if (!(result instanceof Set)) {
-        return new Set<string>();
+        return visible;
       }
-      return new Set(
+      const fetchedVisible = new Set(
         [...result]
           .filter((k): k is string => typeof k === 'string')
           .map((k) => k.trim().toUpperCase())
           .filter((k) => ISSUE_KEY_EXACT_REGEX.test(k))
       );
+      for (const k of toFetch) {
+        const ok = fetchedVisible.has(k);
+        requestMemo?.set(k, ok);
+        if (ok) visible.add(k);
+      }
+      return visible;
     } catch {
-      return new Set<string>();
+      return visible;
     }
   }
 
@@ -511,6 +591,7 @@ export class LiveProjectService {
     trustedAccountId?: string,
     options?: {
       projectAccessMemo?: Map<string, boolean>;
+      visibilityMemo?: Map<string, boolean>;
       deadlineMs?: number;
     }
   ): Promise<boolean> {
@@ -537,10 +618,14 @@ export class LiveProjectService {
     if (!this.jiraClient.filterVisibleIssueKeys) {
       return true;
     }
-    const rootKey = this.extractRootJiraIssueKey(change.oldComponentId);
+    const rootKey = this.resolveEffectiveRootIssueKey(change);
     if (!rootKey) return false;
 
-    const visibleKeys = await this.checkVisibleIssueKeys([rootKey], options?.deadlineMs);
+    const visibleKeys = await this.checkVisibleIssueKeys(
+      [rootKey],
+      options?.deadlineMs,
+      options?.visibilityMemo
+    );
     return Boolean(visibleKeys && visibleKeys.has(rootKey));
   }
 
@@ -585,7 +670,7 @@ export class LiveProjectService {
         results.push(change);
         continue;
       }
-      const rootKey = this.extractRootJiraIssueKey(change.oldComponentId);
+      const rootKey = this.resolveEffectiveRootIssueKey(change);
       if (!rootKey) continue;
       projectAuthorizedLive.push({ change, rootKey });
     }
@@ -618,6 +703,8 @@ export class LiveProjectService {
     options?: {
       trustedAccountId?: string;
       requireTrustedAccountId?: boolean;
+      fallbackRootIssueKey?: string;
+      visibilityMemo?: Map<string, boolean>;
       deadlineMs?: number;
     }
   ): Promise<{
@@ -647,7 +734,10 @@ export class LiveProjectService {
       return { authorized: true, assessment, visibleKeys: null, hiddenCount: 0 };
     }
 
-    const rootKey = this.extractRootJiraIssueKey(assessment.rootComponentId);
+    const rootKey = this.resolveEffectiveRootIssueKey(
+      assessment,
+      options?.fallbackRootIssueKey
+    );
     if (!rootKey) {
       return {
         authorized: false,
@@ -671,7 +761,8 @@ export class LiveProjectService {
 
     const visibleKeys = await this.checkVisibleIssueKeys(
       [...keysToCheck],
-      options?.deadlineMs
+      options?.deadlineMs,
+      options?.visibilityMemo
     );
     if (!visibleKeys || !visibleKeys.has(rootKey)) {
       return {
@@ -779,7 +870,9 @@ export class LiveProjectService {
     proposal: RemediationProposal | undefined,
     rawAssessment: Assessment,
     precheckedVisibleKeys?: Set<string> | null,
-    deadlineMs?: number
+    deadlineMs?: number,
+    fallbackRootIssueKey?: string,
+    visibilityMemo?: Map<string, boolean>
   ): Promise<{
     proposal: RemediationProposal | undefined;
     hiddenTaskCount: number;
@@ -793,7 +886,10 @@ export class LiveProjectService {
       return { proposal, hiddenTaskCount: 0, warnings: [] };
     }
 
-    const rootKey = this.extractRootJiraIssueKey(rawAssessment.rootComponentId);
+    const rootKey = this.resolveEffectiveRootIssueKey(
+      rawAssessment,
+      fallbackRootIssueKey
+    );
     if (!rootKey) {
       return {
         proposal: undefined,
@@ -873,14 +969,18 @@ export class LiveProjectService {
     if (precheckedVisibleKeys && missingFromPrecheck.length === 0) {
       visibleKeys = precheckedVisibleKeys;
     } else if (precheckedVisibleKeys) {
-      const checked = await this.checkVisibleIssueKeys(missingFromPrecheck, deadlineMs);
+      const checked = await this.checkVisibleIssueKeys(
+        missingFromPrecheck,
+        deadlineMs,
+        visibilityMemo
+      );
       visibleKeys = new Set<string>([
         ...precheckedVisibleKeys,
         ...(checked ?? []),
       ]);
     } else {
       visibleKeys =
-        (await this.checkVisibleIssueKeys([...keysNeeded], deadlineMs)) ??
+        (await this.checkVisibleIssueKeys([...keysNeeded], deadlineMs, visibilityMemo)) ??
         new Set<string>();
     }
 

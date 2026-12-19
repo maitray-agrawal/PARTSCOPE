@@ -1456,8 +1456,10 @@ export class JiraIntegrationService implements JiraClient {
 
   /**
    * Re-verifies issue-level visibility for the calling user (api.asUser()) using
-   * capped chunked JQL `key in (...)` queries. Fails closed on 400/401/403/404 or
-   * budget exhaustion by omitting unchecked keys so restricted issues never leak.
+   * strongly consistent `POST /rest/api/3/issue/bulkfetch` (avoids JQL index lag).
+   * Keys returned in `issues` are visible; keys in `issueErrors` or omitted are hidden.
+   * Fails closed per chunk on 400/401/403/404, malformed body, throw, or budget exhaustion;
+   * retries HTTP 429 only via `requestWithRetry`.
    */
   public async filterVisibleIssueKeys(
     issueKeys: string[],
@@ -1483,11 +1485,11 @@ export class JiraIntegrationService implements JiraClient {
         break;
       }
       const chunk = uniqueKeys.slice(i, i + chunkSize);
-      const jqlList = chunk.map((k) => `"${escapeJqlString(k)}"`).join(', ');
+      const requested = new Set(chunk);
       let response: JiraHttpResponse;
       try {
         response = await this.requestWithRetry(
-          route`/rest/api/3/search/jql`,
+          route`/rest/api/3/issue/bulkfetch`,
           {
             method: 'POST',
             headers: {
@@ -1495,9 +1497,9 @@ export class JiraIntegrationService implements JiraClient {
               'Content-Type': 'application/json',
             },
             body: JSON.stringify({
-              jql: `key in (${jqlList})`,
-              maxResults: chunk.length,
-              fields: ['summary'],
+              issueIdsOrKeys: chunk,
+              fields: ['id'],
+              fieldsByKeys: false,
             }),
           },
           'verifying Jira issue visibility'
@@ -1519,12 +1521,30 @@ export class JiraIntegrationService implements JiraClient {
         continue;
       }
 
-      const items = (parsed as { issues?: unknown })?.issues;
-      if (!Array.isArray(items)) continue;
-      for (const item of items) {
+      const body = parsed as { issues?: unknown; issueErrors?: unknown };
+      if (!Array.isArray(body?.issues)) continue;
+
+      const errored = new Set<string>();
+      if (Array.isArray(body.issueErrors)) {
+        for (const errEntry of body.issueErrors) {
+          const errKey = (errEntry as { issueIdOrKey?: unknown; key?: unknown })
+            ?.issueIdOrKey ?? (errEntry as { key?: unknown })?.key;
+          if (typeof errKey === 'string') {
+            errored.add(errKey.trim().toUpperCase());
+          }
+        }
+      }
+
+      for (const item of body.issues) {
         const key = (item as { key?: unknown })?.key;
-        if (typeof key === 'string' && ISSUE_KEY_REGEX.test(key.trim().toUpperCase())) {
-          visible.add(key.trim().toUpperCase());
+        if (typeof key !== 'string') continue;
+        const norm = key.trim().toUpperCase();
+        if (
+          ISSUE_KEY_REGEX.test(norm) &&
+          requested.has(norm) &&
+          !errored.has(norm)
+        ) {
+          visible.add(norm);
         }
       }
     }
