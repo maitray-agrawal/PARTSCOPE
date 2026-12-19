@@ -654,6 +654,7 @@ export function buildLiveProjectGraph(
     const nodeId = nodeIdAlloc.allocate(token, 'PART-');
     partTokenNodeIds.set(token, nodeId);
     const mentioningIssues = partTokenIssueMap.get(token) ?? [];
+    const sourceIssueKeys = [...new Set(mentioningIssues.map((i) => i.key.toUpperCase()))].sort();
     nodes.push({
       id: nodeId,
       code: token,
@@ -665,6 +666,9 @@ export function buildLiveProjectGraph(
       metadata: {
         source: 'PART_TOKEN',
         mentionCount: mentioningIssues.length,
+        ...(sourceIssueKeys.length > 0 && sourceIssueKeys.length <= 50
+          ? { sourceIssueKeys: sourceIssueKeys.join(',') }
+          : {}),
       },
     });
 
@@ -691,6 +695,7 @@ export function buildLiveProjectGraph(
     const nodeId = nodeIdAlloc.allocate(compName, 'JCOMP-');
     jiraComponentNodeIds.set(compName, nodeId);
     const taggedIssues = componentIssueMap.get(compName) ?? [];
+    const sourceIssueKeys = [...new Set(taggedIssues.map((i) => i.key.toUpperCase()))].sort();
     nodes.push({
       id: nodeId,
       code: compName,
@@ -700,6 +705,9 @@ export function buildLiveProjectGraph(
       metadata: {
         source: 'JIRA_COMPONENT',
         issueCount: taggedIssues.length,
+        ...(sourceIssueKeys.length > 0 && sourceIssueKeys.length <= 50
+          ? { sourceIssueKeys: sourceIssueKeys.join(',') }
+          : {}),
       },
     });
 

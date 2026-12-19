@@ -480,9 +480,22 @@ export class LiveProjectService {
     if (typeof metaKey === 'string' && ISSUE_KEY_EXACT_REGEX.test(metaKey.trim().toUpperCase())) {
       keys.add(metaKey.trim().toUpperCase());
     }
-    const codeKey = finding.node.code.trim().toUpperCase();
-    if (ISSUE_KEY_EXACT_REGEX.test(codeKey)) {
-      keys.add(codeKey);
+    const sourceIssueKeys = finding.node.metadata?.sourceIssueKeys;
+    if (typeof sourceIssueKeys === 'string' && sourceIssueKeys.trim()) {
+      for (const raw of sourceIssueKeys.split(',')) {
+        const norm = raw.trim().toUpperCase();
+        if (ISSUE_KEY_EXACT_REGEX.test(norm)) {
+          keys.add(norm);
+        }
+      }
+    }
+    const source = finding.node.metadata?.source;
+    const isDerivedNode = source === 'PART_TOKEN' || source === 'JIRA_COMPONENT';
+    if (!isDerivedNode) {
+      const codeKey = finding.node.code.trim().toUpperCase();
+      if (ISSUE_KEY_EXACT_REGEX.test(codeKey)) {
+        keys.add(codeKey);
+      }
     }
     const idRoot = this.extractRootJiraIssueKey(finding.node.id);
     if (idRoot) {
@@ -773,13 +786,18 @@ export class LiveProjectService {
       };
     }
 
+    // Explicit fail-closed unmapped-record policy:
+    // - A LIVE finding is visible ONLY when at least one authoritative Jira issue key
+    //   (direct jiraKey, path hop, or derived node sourceIssueKeys) is extracted AND all are visible.
+    // - A LIVE evidence record is visible ONLY when at least one Jira issue key is extracted
+    //   AND all are visible. Empty key sets never pass implicitly.
     const visibleFindings = assessment.findings.filter((f) => {
       const keys = this.extractIssueKeysFromFinding(f);
-      return keys.every((k) => visibleKeys.has(k));
+      return keys.length > 0 && keys.every((k) => visibleKeys.has(k));
     });
     const visibleEvidence = assessment.evidence.filter((ev) => {
       const keys = this.extractIssueKeysFromEvidence(ev);
-      return keys.every((k) => visibleKeys.has(k));
+      return keys.length > 0 && keys.every((k) => visibleKeys.has(k));
     });
     const visibleCreatedKeys = (assessment.createdJiraIssueKeys ?? []).filter((k) =>
       visibleKeys.has(k.trim().toUpperCase())
@@ -1058,7 +1076,7 @@ export class LiveProjectService {
       for (const k of this.extractIssueKeysFromEvidence(ev)) keysToCheck.add(k);
     }
     if (keysToCheck.size === 0) {
-      return { evidence, hiddenCount: 0, warnings: [] };
+      return { evidence: [], hiddenCount: evidence.length, warnings: [HIDDEN_ITEMS_NOTE] };
     }
     const visibleKeys =
       (await this.checkVisibleIssueKeys([...keysToCheck])) ?? new Set<string>();
