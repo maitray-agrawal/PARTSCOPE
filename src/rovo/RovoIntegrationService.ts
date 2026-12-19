@@ -23,6 +23,7 @@ import type {
 import { PartscopeError } from '../backend/errors';
 import { AssessmentService } from '../backend/services/AssessmentService';
 import { ChangeService } from '../backend/services/ChangeService';
+import { LiveProjectService } from '../backend/services/LiveProjectService';
 import { RemediationService } from '../backend/services/RemediationService';
 
 /**
@@ -229,8 +230,39 @@ export class RovoIntegrationService {
   constructor(
     private readonly assessmentService: AssessmentService,
     private readonly remediationService: RemediationService,
-    private readonly changeService?: ChangeService
+    private readonly changeService?: ChangeService,
+    private readonly liveProjectService?: LiveProjectService
   ) {}
+
+  private async verifyLiveProjectAccess(assessment: Assessment): Promise<void> {
+    if (
+      assessment.mode !== 'LIVE' ||
+      !assessment.projectKey ||
+      !this.liveProjectService
+    ) {
+      return;
+    }
+    try {
+      await this.liveProjectService.verifyProjectAccess(assessment.projectKey);
+    } catch (err) {
+      if (err instanceof PartscopeError) {
+        throw err;
+      }
+      throw new PartscopeError(
+        'PERMISSION_DENIED',
+        `Access denied to Jira project "${assessment.projectKey}". Verify Browse Projects permission.`
+      );
+    }
+  }
+
+  private async canAccessAssessment(assessment: Assessment): Promise<boolean> {
+    try {
+      await this.verifyLiveProjectAccess(assessment);
+      return true;
+    } catch {
+      return false;
+    }
+  }
 
   private async resolveAnalyzedAssessment(queryRaw: string): Promise<{
     assessment: Assessment;
@@ -248,6 +280,7 @@ export class RovoIntegrationService {
     if (!isLatestRequest) {
       const direct = await this.assessmentService.findAssessmentOptional(query);
       if (direct) {
+        await this.verifyLiveProjectAccess(direct);
         return { assessment: direct, computedOnDemand: false };
       }
     }
@@ -282,15 +315,21 @@ export class RovoIntegrationService {
       const allResolved = sortNewestFirst(
         (await findMatchedWithAssessments(allChanges)).filter((r) => Boolean(r.assessment))
       );
-      if (allResolved.length >= 1 && allResolved[0].assessment) {
-        const others = allResolved.slice(1, 5).map((r) => r.change.id);
+      const accessibleResolved = [];
+      for (const item of allResolved) {
+        if (item.assessment && (await this.canAccessAssessment(item.assessment))) {
+          accessibleResolved.push(item);
+        }
+      }
+      if (accessibleResolved.length >= 1 && accessibleResolved[0].assessment) {
+        const others = accessibleResolved.slice(1, 5).map((r) => r.change.id);
         return {
-          assessment: allResolved[0].assessment,
+          assessment: accessibleResolved[0].assessment,
           computedOnDemand: false,
           ...(others.length > 0
             ? {
                 resolutionNotes: [
-                  `Resolved most recent analyzed change "${allResolved[0].change.id}". Other analyzed IDs: ${others.join(', ')}.`,
+                  `Resolved most recent analyzed change "${accessibleResolved[0].change.id}". Other analyzed IDs: ${others.join(', ')}.`,
                 ],
               }
             : {}),
@@ -315,6 +354,7 @@ export class RovoIntegrationService {
       const resolved = await findMatchedWithAssessments(idAliasCandidates);
       const analyzed = resolved.filter((r) => Boolean(r.assessment));
       if (analyzed.length === 1 && analyzed[0].assessment) {
+        await this.verifyLiveProjectAccess(analyzed[0].assessment);
         return { assessment: analyzed[0].assessment, computedOnDemand: false };
       }
       if (analyzed.length > 1) {
@@ -348,6 +388,7 @@ export class RovoIntegrationService {
       const resolved = await findMatchedWithAssessments(refOrPartCandidates);
       const analyzed = resolved.filter((r) => Boolean(r.assessment));
       if (analyzed.length === 1 && analyzed[0].assessment) {
+        await this.verifyLiveProjectAccess(analyzed[0].assessment);
         return { assessment: analyzed[0].assessment, computedOnDemand: false };
       }
       if (analyzed.length > 1) {
@@ -372,6 +413,7 @@ export class RovoIntegrationService {
         )
       );
       if (projectAnalyzed.length >= 1 && projectAnalyzed[0].assessment) {
+        await this.verifyLiveProjectAccess(projectAnalyzed[0].assessment);
         const others = projectAnalyzed.slice(1, 5).map((r) => r.change.id);
         return {
           assessment: projectAnalyzed[0].assessment,
@@ -409,16 +451,28 @@ export class RovoIntegrationService {
       );
     });
     if (findingMatches.length === 1 && findingMatches[0].assessment) {
+      await this.verifyLiveProjectAccess(findingMatches[0].assessment);
       return { assessment: findingMatches[0].assessment, computedOnDemand: false };
     }
     if (findingMatches.length > 1) {
-      throw new PartscopeError(
-        'CONFLICT',
-        `Issue/part key "${query}" appears in ${findingMatches.length} analyzed changes (${findingMatches
-          .map((m) => m.change.id)
-          .join(', ')}). Specify the exact Change ID.`,
-        { matchingChangeIds: findingMatches.map((m) => m.change.id) }
-      );
+      const accessibleMatches = [];
+      for (const m of findingMatches) {
+        if (m.assessment && (await this.canAccessAssessment(m.assessment))) {
+          accessibleMatches.push(m);
+        }
+      }
+      if (accessibleMatches.length === 1 && accessibleMatches[0].assessment) {
+        return { assessment: accessibleMatches[0].assessment, computedOnDemand: false };
+      }
+      if (accessibleMatches.length > 1) {
+        throw new PartscopeError(
+          'CONFLICT',
+          `Issue/part key "${query}" appears in ${accessibleMatches.length} analyzed changes (${accessibleMatches
+            .map((m) => m.change.id)
+            .join(', ')}). Specify the exact Change ID.`,
+          { matchingChangeIds: accessibleMatches.map((m) => m.change.id) }
+        );
+      }
     }
 
     // Tier 3 (Cold-Start DEMO): If no saved assessment exists and request matches bundled
@@ -433,7 +487,14 @@ export class RovoIntegrationService {
       return { assessment, computedOnDemand: true };
     }
 
-    const availableAnalyzedIds = allAnalyzed.slice(0, 10).map((p) => p.change.id);
+    const accessibleIds: string[] = [];
+    for (const p of allAnalyzed) {
+      if (p.assessment && (await this.canAccessAssessment(p.assessment))) {
+        accessibleIds.push(p.change.id);
+      }
+      if (accessibleIds.length >= 10) break;
+    }
+    const availableAnalyzedIds = accessibleIds;
 
     throw new PartscopeError(
       'NOT_FOUND',
