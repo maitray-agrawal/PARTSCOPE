@@ -577,10 +577,10 @@ export function ImpactExplorer({
                           fontWeight={700}
                           fill={style.text}
                         >
-                          {style.glyph} {node.code}
+                          {`${style.glyph} ${node.code} `}
                         </text>
                         <text x={10} y={38} fontSize={11} fill={style.text}>
-                          {node.type}
+                          {`${node.type} `}
                         </text>
                         <text x={10} y={56} fontSize={11} fontWeight={600} fill={style.text}>
                           {node.classification} · {node.evidenceStatus}
