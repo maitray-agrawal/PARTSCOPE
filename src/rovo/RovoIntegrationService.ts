@@ -33,6 +33,22 @@ import { RemediationService } from '../backend/services/RemediationService';
 export const ROVO_MAX_BOUND_ITEMS = 40;
 export const ROVO_SAFE_RESPONSE_BYTES = 250 * 1024;
 
+function sanitizeRovoText(raw: string | undefined, maxLen: number): string {
+  if (typeof raw !== 'string') return '';
+  let cleaned = '';
+  for (let i = 0; i < raw.length; i += 1) {
+    const code = raw.charCodeAt(i);
+    if (code === 10 || code === 13 || code === 9) {
+      cleaned += ' ';
+    } else if (code >= 32 && code !== 127) {
+      cleaned += raw[i];
+    }
+  }
+  const normalized = cleaned.replace(/\s+/g, ' ').trim();
+  if (normalized.length <= maxLen) return normalized;
+  return `${normalized.slice(0, Math.max(0, maxLen - 3))}...`;
+}
+
 function formatModeLabel(mode: AnalysisDataMode, projectKey?: string): string {
   return mode === 'LIVE'
     ? `[LIVE Jira project ${projectKey ?? 'UNKNOWN'}]`
@@ -42,13 +58,13 @@ function formatModeLabel(mode: AnalysisDataMode, projectKey?: string): string {
 function toRovoEvidenceRecord(ev: Evidence): RovoEvidenceRecord {
   return {
     evidenceId: ev.id,
-    title: ev.title,
-    sourceReference: ev.sourceReference,
+    title: sanitizeRovoText(ev.title, 160),
+    sourceReference: sanitizeRovoText(ev.sourceReference, 160),
     sourceType: ev.sourceType,
-    revision: ev.revision,
+    revision: sanitizeRovoText(ev.revision, 64),
     status: ev.status,
     reviewDate: ev.reviewDate,
-    summary: ev.summary,
+    summary: sanitizeRovoText(ev.summary, 280),
     ...(ev.url ? { url: ev.url } : {}),
     ...(ev.conflictingWithIds && ev.conflictingWithIds.length > 0
       ? { conflictingWithIds: ev.conflictingWithIds }
@@ -87,8 +103,8 @@ function toRovoFindingView(
   return {
     findingId: finding.id,
     nodeId: finding.node.id,
-    code: finding.node.code,
-    name: finding.node.name,
+    code: sanitizeRovoText(finding.node.code, 64),
+    name: sanitizeRovoText(finding.node.name, 160),
     type: finding.node.type,
     classification: finding.classification,
     depth: finding.depth,
