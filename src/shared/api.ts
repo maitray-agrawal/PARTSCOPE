@@ -229,6 +229,7 @@ export interface RovoFindingView {
   evidenceIds: string[];
   evidenceReferences: string[];
   evidenceStatus: string;
+  why?: string;
   url?: string | null;
 }
 

@@ -250,6 +250,84 @@ function classifyIssueNodeType(issue: JiraIssueRecord): ImpactNodeType {
   return 'COMPONENT';
 }
 
+export interface JiraLinkSemanticClassification {
+  isDependencySemantic: boolean;
+  classification: 'CONFIRMED' | 'POTENTIAL';
+  reverseImpactDirection: boolean;
+  relationTypeOverride?: DependencyRelationType;
+  reason: string;
+}
+
+/**
+ * Classifies Jira issue links into true dependency-semantic edges vs generic associations.
+ * Generic links (`relates to`, `duplicates`, `clones`, unknown custom types) become POTENTIAL.
+ */
+export function classifyJiraLinkSemantics(
+  link: Pick<JiraIssueLinkRecord, 'typeName' | 'linkLabel' | 'direction'>
+): JiraLinkSemanticClassification {
+  const typeLower = (link.typeName ?? '').trim().toLowerCase();
+  const labelLower = (link.linkLabel ?? '').trim().toLowerCase();
+  const combined = `${typeLower} ${labelLower}`.trim();
+  const label = link.linkLabel || link.typeName || 'link';
+
+  const isGeneric =
+    /\b(relat(?:e|es|ed|ing)?|duplicat(?:e|es|ed|ing)?|clon(?:e|es|ed|ing)?)\b/.test(
+      combined
+    );
+
+  if (!isGeneric) {
+    if (/\b(replace(?:s|d)?|supersed(?:e|es|ed)?)\b/.test(combined)) {
+      const reverse =
+        /\b(is replaced by|replaced by|is superseded by|superseded by)\b/.test(
+          labelLower
+        ) || (link.direction === 'inward' && !/\b(replaces|supersedes)\b/.test(labelLower));
+      return {
+        isDependencySemantic: true,
+        classification: 'CONFIRMED',
+        reverseImpactDirection: reverse,
+        relationTypeOverride: 'REPLACED_BY',
+        reason: `dependency-semantic Jira link "${label}" (${link.typeName}, ${link.direction})`,
+      };
+    }
+
+    if (/\b(block(?:s|ed)?|caus(?:e|es|ed)?)\b/.test(combined)) {
+      const reverse =
+        /\b(is blocked by|blocked by|is caused by|caused by)\b/.test(labelLower) ||
+        (link.direction === 'inward' && !/\b(blocks|causes)\b/.test(labelLower));
+      return {
+        isDependencySemantic: true,
+        classification: 'CONFIRMED',
+        reverseImpactDirection: reverse,
+        reason: `dependency-semantic Jira link "${label}" (${link.typeName}, ${link.direction})`,
+      };
+    }
+
+    if (/\b(depend(?:s|ed|ency)?|requir(?:e|es|ed)?)\b/.test(combined)) {
+      // If A "depends on" / "requires" B, changing B impacts A (reverse edge B -> A).
+      // If A "is depended on by" / "is required by" B (inward), changing A impacts B (A -> B).
+      const isInwardRequiredBy =
+        /\b(is required by|required by|is depended on by|depended on by)\b/.test(
+          labelLower
+        ) ||
+        (link.direction === 'inward' &&
+          !/\b(depends on|requires)\b/.test(labelLower));
+      return {
+        isDependencySemantic: true,
+        classification: 'CONFIRMED',
+        reverseImpactDirection: !isInwardRequiredBy,
+        reason: `dependency-semantic Jira link "${label}" (${link.typeName}, ${link.direction})`,
+      };
+    }
+  }
+
+  return {
+    isDependencySemantic: false,
+    classification: 'POTENTIAL',
+    reverseImpactDirection: false,
+    reason: `associated in Jira, dependency not established ("${label}", ${link.typeName || 'custom'}, ${link.direction})`,
+  };
+}
+
 function mapRelationTypeForNodes(
   targetType: ImpactNodeType,
   linkLabel?: string
@@ -642,7 +720,7 @@ export function buildLiveProjectGraph(
     }
   }
 
-  // 4. Explicit Jira IssueLinks -> CONFIRMED (known target) or UNKNOWN (unscanned/external target)
+  // 4. Explicit Jira IssueLinks -> CONFIRMED (dependency-semantic), POTENTIAL (generic), or UNKNOWN (external/unscanned/inaccessible)
   const unresolvedNodeIds = new Map<string, string>();
   const emittedLinkPairs = new Set<string>();
 
@@ -655,26 +733,47 @@ export function buildLiveProjectGraph(
       const tgtKey = link.targetKey.trim().toUpperCase();
       if (!tgtKey || tgtKey === srcKey) continue;
 
-      const pairKey = `${srcKey}->${tgtKey}`;
-      if (emittedLinkPairs.has(pairKey)) continue;
-      emittedLinkPairs.add(pairKey);
-
+      const semantics = classifyJiraLinkSemantics(link);
       const knownTargetNodeId = issueKeyToNodeId[tgtKey];
       if (knownTargetNodeId) {
-        const tgtIssue = issuesByKey[tgtKey];
-        const tgtNodeType = tgtIssue ? classifyIssueNodeType(tgtIssue) : 'COMPONENT';
-        const tgtEvId = `EV-JIRA-${tgtKey}`.slice(0, 128);
+        const edgeSourceKey = semantics.reverseImpactDirection ? tgtKey : srcKey;
+        const edgeTargetKey = semantics.reverseImpactDirection ? srcKey : tgtKey;
+        const edgeSourceId = semantics.reverseImpactDirection
+          ? knownTargetNodeId
+          : srcNodeId;
+        const edgeTargetId = semantics.reverseImpactDirection
+          ? srcNodeId
+          : knownTargetNodeId;
+
+        const pairKey = `${edgeSourceKey}->${edgeTargetKey}:${semantics.classification}`;
+        if (emittedLinkPairs.has(pairKey)) continue;
+        emittedLinkPairs.add(pairKey);
+
+        const targetIssue = issuesByKey[edgeTargetKey];
+        const targetNodeType = targetIssue
+          ? classifyIssueNodeType(targetIssue)
+          : 'COMPONENT';
+        const targetEvId = `EV-JIRA-${edgeTargetKey}`.slice(0, 128);
+        const linkLabel = link.linkLabel || link.typeName || 'link';
 
         dependencies.push({
-          id: depIdAlloc.allocate(`${srcKey}-${tgtKey}`, 'DEP-LINK-'),
-          sourceId: srcNodeId,
-          targetId: knownTargetNodeId,
-          relationType: mapRelationTypeForNodes(tgtNodeType, link.linkLabel),
-          classification: 'CONFIRMED',
-          evidenceIds: [tgtEvId],
-          rationale: `Explicit Jira issue link (${link.linkLabel || link.typeName}) between ${srcKey} and ${tgtKey}.`,
+          id: depIdAlloc.allocate(`${edgeSourceKey}-${edgeTargetKey}`, 'DEP-LINK-'),
+          sourceId: edgeSourceId,
+          targetId: edgeTargetId,
+          relationType:
+            semantics.relationTypeOverride ??
+            mapRelationTypeForNodes(targetNodeType, linkLabel),
+          classification: semantics.classification,
+          evidenceIds: [targetEvId],
+          rationale: semantics.isDependencySemantic
+            ? `Explicit ${semantics.reason}: ${srcKey} -> ${tgtKey} (impact direction: ${edgeSourceKey} -> ${edgeTargetKey}).`
+            : `Jira link "${linkLabel}" (${link.typeName || 'custom'}, ${link.direction}) between ${srcKey} and ${tgtKey}: associated in Jira, dependency not established.`,
         });
       } else {
+        const pairKey = `${srcKey}->${tgtKey}:UNKNOWN`;
+        if (emittedLinkPairs.has(pairKey)) continue;
+        emittedLinkPairs.add(pairKey);
+
         let unresolvedNodeId = unresolvedNodeIds.get(tgtKey);
         if (!unresolvedNodeId) {
           unresolvedNodeId = nodeIdAlloc.allocate(tgtKey, 'UNRES-');
@@ -718,7 +817,7 @@ export function buildLiveProjectGraph(
           relationType: 'DEPENDS_ON',
           classification: 'UNKNOWN',
           evidenceIds: [missingEvId],
-          rationale: `Linked target ${tgtKey} (${link.linkLabel || link.typeName}) is outside scanned project scope.`,
+          rationale: `Linked target ${tgtKey} (${link.linkLabel || link.typeName}, ${link.direction}) is in another project, inaccessible, or outside scanned project scope.`,
         });
       }
     }

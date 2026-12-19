@@ -114,6 +114,7 @@ function toRovoFindingView(
     evidenceIds: finding.evidenceIds,
     evidenceReferences,
     evidenceStatus: finding.evidenceStatusSummary,
+    ...(finding.rationale ? { why: sanitizeRovoText(finding.rationale, 240) } : {}),
     ...(citationUrl ? { url: citationUrl } : {}),
   };
 }

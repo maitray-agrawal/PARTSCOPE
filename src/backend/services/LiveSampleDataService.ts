@@ -64,7 +64,15 @@ function pickPreferredLinkType(
   types: readonly JiraIssueLinkTypeSummary[]
 ): JiraIssueLinkTypeSummary | null {
   if (types.length === 0) return null;
-  const preferences = ['relates', 'blocks', 'depends'];
+  const preferences = [
+    'blocks',
+    'depends',
+    'requires',
+    'replaces',
+    'supersedes',
+    'causes',
+    'relates',
+  ];
   for (const pref of preferences) {
     const match = types.find(
       (t) =>
