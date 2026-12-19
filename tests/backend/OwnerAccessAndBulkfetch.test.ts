@@ -383,4 +383,103 @@ describe('Tasks 1–4: Owner access, rootIssueKey persistence, bulkfetch visibil
     const lagVisible = await lagHarness.jira.filterVisibleIssueKeys!(['LAG-1', 'LAG-99']);
     expect([...lagVisible]).toEqual(['LAG-1']);
   });
+
+  it('fallback: bulkfetch 400/500/malformed body falls back to GET per key (concurrency <= 5), hides restricted issues, and logs sanitized counts', async () => {
+    const scenarios = [
+      {
+        name: '400',
+        bulkResp: async () => ({
+          ok: false,
+          status: 400,
+          text: async () => 'bad request',
+          json: async () => ({}),
+        }),
+      },
+      {
+        name: '500',
+        bulkResp: async () => ({
+          ok: false,
+          status: 500,
+          text: async () => 'server error',
+          json: async () => ({}),
+        }),
+      },
+      {
+        name: 'malformed_body',
+        bulkResp: async () => ({
+          ok: true,
+          status: 200,
+          text: async () => 'not-issues',
+          json: async () => ({ unexpected: true }),
+        }),
+      },
+    ];
+
+    for (const scenario of scenarios) {
+      let inFlight = 0;
+      let maxInFlight = 0;
+      const logged: string[] = [];
+      const origLog = console.log;
+      console.log = (...args: unknown[]) => {
+        logged.push(args.map(String).join(' '));
+      };
+      try {
+        const svc = new JiraIntegrationService(
+          async (pathObj, init) => {
+            const url = String(pathObj.value);
+            if (init.method === 'POST' && url.includes('/bulkfetch')) {
+              return scenario.bulkResp();
+            }
+            if (init.method === 'GET' && url.includes('/rest/api/3/issue/')) {
+              inFlight += 1;
+              maxInFlight = Math.max(maxInFlight, inFlight);
+              await Promise.resolve();
+              inFlight -= 1;
+              if (url.includes('/FB-7')) {
+                return {
+                  ok: false,
+                  status: 403,
+                  text: async () => 'forbidden',
+                  json: async () => ({}),
+                };
+              }
+              if (url.includes('/FB-8')) {
+                throw new Error('ECONNRESET');
+              }
+              return {
+                ok: true,
+                status: 200,
+                text: async () => '',
+                json: async () => ({ id: '1' }),
+              };
+            }
+            throw new Error(`Unexpected route ${url}`);
+          },
+          { delayFn: async () => {}, maxRetries: 0 }
+        );
+
+        const keys = ['FB-1', 'FB-2', 'FB-3', 'FB-4', 'FB-5', 'FB-6', 'FB-7', 'FB-8'];
+        const vis = await svc.filterVisibleIssueKeys(keys);
+        expect([...vis].sort(), `scenario ${scenario.name}`).toEqual([
+          'FB-1',
+          'FB-2',
+          'FB-3',
+          'FB-4',
+          'FB-5',
+          'FB-6',
+        ]);
+        expect(maxInFlight).toBeLessThanOrEqual(5);
+        const visLog = logged.find((l) => l.includes('[PARTSCOPE visibility]')) ?? '';
+        expect(visLog).toContain('path=bulkfetch+get_fallback');
+        expect(visLog).toContain('visible=6');
+        expect(visLog).toContain('hidden=1');
+        expect(visLog).toContain('failed=1');
+        expect(visLog).not.toContain('FB-7');
+        expect(visLog).not.toContain('FB-8');
+        expect(visLog).not.toContain('acct-');
+      } finally {
+        console.log = origLog;
+      }
+    }
+  });
 });

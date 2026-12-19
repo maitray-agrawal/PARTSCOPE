@@ -1455,11 +1455,46 @@ export class JiraIntegrationService implements JiraClient {
   }
 
   /**
+   * Checks a single issue key via `GET /rest/api/3/issue/{key}?fields=id` (api.asUser()).
+   * Returns 'visible' on 200, 'hidden' on 403/404, and 'failed' (treated as hidden) on
+   * any other status or transport error. Retries HTTP 429 only via `requestWithRetry`.
+   */
+  private async checkSingleIssueVisibility(
+    key: string
+  ): Promise<'visible' | 'hidden' | 'failed'> {
+    try {
+      const response = await this.requestWithRetry(
+        route`/rest/api/3/issue/${key}?fields=id`,
+        {
+          method: 'GET',
+          headers: {
+            Accept: 'application/json',
+          },
+        },
+        'verifying Jira issue visibility'
+      );
+      if (response.status === 200) {
+        try {
+          const body = (await response.json()) as { id?: unknown; key?: unknown } | null;
+          if (!body || typeof body !== 'object') return 'failed';
+          return 'visible';
+        } catch {
+          return 'failed';
+        }
+      }
+      if (response.status === 403 || response.status === 404) return 'hidden';
+      return 'failed';
+    } catch {
+      return 'failed';
+    }
+  }
+
+  /**
    * Re-verifies issue-level visibility for the calling user (api.asUser()) using
    * strongly consistent `POST /rest/api/3/issue/bulkfetch` (avoids JQL index lag).
-   * Keys returned in `issues` are visible; keys in `issueErrors` or omitted are hidden.
-   * Fails closed per chunk on 400/401/403/404, malformed body, throw, or budget exhaustion;
-   * retries HTTP 429 only via `requestWithRetry`.
+   * If bulkfetch fails with a non-2xx status, unexpected body shape, or thrown error,
+   * falls back to per-key `GET /rest/api/3/issue/{key}?fields=id` (concurrency <= 5,
+   * memoized within this call, 429 retry only). Fails closed on any error/timeout.
    */
   public async filterVisibleIssueKeys(
     issueKeys: string[],
@@ -1479,9 +1514,47 @@ export class JiraIntegrationService implements JiraClient {
     const nowFn = options?.nowFn ?? (() => Date.now());
     const deadlineMs = options?.deadlineMs;
     const chunkSize = 100;
+    const fallbackConcurrency = 5;
+    const localMemo = new Map<string, 'visible' | 'hidden' | 'failed'>();
+
+    let usedFallback = false;
+    let deadlineHit = false;
+    let failedCount = 0;
+    let lastBulkStatus: string | number = 'none';
+
+    const runGetFallback = async (keys: string[]) => {
+      usedFallback = true;
+      let cursor = 0;
+      const workerCount = Math.min(fallbackConcurrency, keys.length);
+      const workers = Array.from({ length: workerCount }, async () => {
+        while (cursor < keys.length) {
+          if (deadlineMs !== undefined && nowFn() >= deadlineMs) {
+            deadlineHit = true;
+            break;
+          }
+          const idx = cursor;
+          cursor += 1;
+          const key = keys[idx];
+          const cached = localMemo.get(key);
+          if (cached) {
+            if (cached === 'visible') visible.add(key);
+            continue;
+          }
+          const outcome = await this.checkSingleIssueVisibility(key);
+          localMemo.set(key, outcome);
+          if (outcome === 'visible') {
+            visible.add(key);
+          } else if (outcome === 'failed') {
+            failedCount += 1;
+          }
+        }
+      });
+      await Promise.all(workers);
+    };
 
     for (let i = 0; i < uniqueKeys.length; i += chunkSize) {
       if (deadlineMs !== undefined && nowFn() >= deadlineMs) {
+        deadlineHit = true;
         break;
       }
       const chunk = uniqueKeys.slice(i, i + chunkSize);
@@ -1505,12 +1578,14 @@ export class JiraIntegrationService implements JiraClient {
           'verifying Jira issue visibility'
         );
       } catch {
-        // Fail closed for this chunk on timeout, network error, or retry exhaustion.
+        lastBulkStatus = 'throw';
+        await runGetFallback(chunk);
         continue;
       }
 
+      lastBulkStatus = response.status;
       if (!response.ok) {
-        // Fail closed for this chunk: do not mark any key visible if Jira rejects the check.
+        await runGetFallback(chunk);
         continue;
       }
 
@@ -1518,17 +1593,24 @@ export class JiraIntegrationService implements JiraClient {
       try {
         parsed = await response.json();
       } catch {
+        lastBulkStatus = 'malformed_json';
+        await runGetFallback(chunk);
         continue;
       }
 
       const body = parsed as { issues?: unknown; issueErrors?: unknown };
-      if (!Array.isArray(body?.issues)) continue;
+      if (!Array.isArray(body?.issues)) {
+        lastBulkStatus = 'unexpected_shape';
+        await runGetFallback(chunk);
+        continue;
+      }
 
       const errored = new Set<string>();
       if (Array.isArray(body.issueErrors)) {
         for (const errEntry of body.issueErrors) {
-          const errKey = (errEntry as { issueIdOrKey?: unknown; key?: unknown })
-            ?.issueIdOrKey ?? (errEntry as { key?: unknown })?.key;
+          const errKey =
+            (errEntry as { issueIdOrKey?: unknown; key?: unknown })?.issueIdOrKey ??
+            (errEntry as { key?: unknown })?.key;
           if (typeof errKey === 'string') {
             errored.add(errKey.trim().toUpperCase());
           }
@@ -1544,10 +1626,28 @@ export class JiraIntegrationService implements JiraClient {
           requested.has(norm) &&
           !errored.has(norm)
         ) {
+          localMemo.set(norm, 'visible');
           visible.add(norm);
         }
       }
+      for (const k of chunk) {
+        if (!localMemo.has(k)) {
+          localMemo.set(k, 'hidden');
+        }
+      }
     }
+
+    const hiddenCount = Math.max(0, uniqueKeys.length - visible.size - failedCount);
+    const pathLabel = deadlineHit
+      ? usedFallback
+        ? 'bulkfetch+get_fallback+deadline'
+        : 'deadline'
+      : usedFallback
+        ? 'bulkfetch+get_fallback'
+        : 'bulkfetch';
+    console.log(
+      `[PARTSCOPE visibility] path=${pathLabel} bulkStatus=${lastBulkStatus} requested=${uniqueKeys.length} visible=${visible.size} hidden=${hiddenCount} failed=${failedCount}`
+    );
 
     return visible;
   }
