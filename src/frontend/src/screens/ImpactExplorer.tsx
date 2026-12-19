@@ -486,7 +486,7 @@ export function ImpactExplorer({
                   width={svgWidth}
                   height={svgHeight}
                   viewBox={`0 0 ${svgWidth} ${svgHeight}`}
-                  role="img"
+                  role="group"
                   aria-label={`Dependency graph for ${change.changeReference} with ${graph.nodes.length} nodes and ${graph.edges.length} edges`}
                 >
                   <defs>
@@ -538,7 +538,11 @@ export function ImpactExplorer({
                     const isSelected =
                       node.findingId !== undefined &&
                       node.findingId === selectedFindingId;
-                    const ariaLabel = `${node.code}, ${node.type}, ${node.classification}, evidence ${node.evidenceStatus}`;
+                    const altPathSuffix =
+                      node.alternatePathCount > 0
+                        ? ` (+${node.alternatePathCount} path)`
+                        : '';
+                    const ariaLabel = `${style.glyph} ${node.code}, ${node.type}, ${node.classification} · ${node.evidenceStatus}${altPathSuffix}`;
 
                     return (
                       <g

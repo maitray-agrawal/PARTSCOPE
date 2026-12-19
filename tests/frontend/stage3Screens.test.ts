@@ -99,16 +99,20 @@ describe('Stage 3 Impact Explorer and Evidence Matrix', () => {
     expect(graphHtml).toContain('MISSING');
     expect(graphHtml).toContain('CONFLICTING');
 
-    // Focusable graph nodes with node code, type, classification, and evidence state
+    // Graph container uses role="group" (not role="img") so interactive node buttons are not nested inside an image
+    expect(graphHtml).toContain('role="group"');
+    expect(graphHtml).not.toContain('role="img"');
+
+    // Focusable graph nodes with aria-labels matching visible text (code, type, classification, evidence state)
     expect(graphHtml).toContain('tabindex="0"');
     expect(graphHtml).toContain(
-      'aria-label="H-410, COMPONENT, CONFIRMED, evidence CURRENT"'
+      'aria-label="✓ H-410, COMPONENT, CONFIRMED · CURRENT"'
     );
     expect(graphHtml).toContain(
-      'aria-label="VAR-VAN-C2, VEHICLE_VARIANT, POTENTIAL, evidence OUTDATED"'
+      'aria-label="◐ VAR-VAN-C2, VEHICLE_VARIANT, POTENTIAL · OUTDATED"'
     );
     expect(graphHtml).toContain(
-      'aria-label="QI-2026-07, QUALITY_INVESTIGATION, UNKNOWN, evidence MISSING"'
+      'aria-label="? QI-2026-07, QUALITY_INVESTIGATION, UNKNOWN · MISSING"'
     );
 
     // POTENTIAL and UNKNOWN preserve distinct dashed/dotted styling and labels
