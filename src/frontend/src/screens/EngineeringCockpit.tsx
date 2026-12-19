@@ -17,6 +17,8 @@ export interface EngineeringCockpitProps {
   actionError?: ApiError | null;
   analyzingChangeId?: string | null;
   onRegisterChange: () => void;
+  onStartDemo?: () => void;
+  onStartLive?: () => void;
   onSelectChange: (changeId: string) => void;
   onRunAnalysis: (changeId: string) => void;
   onOpenImpact: (changeId: string) => void;
@@ -38,6 +40,8 @@ export function EngineeringCockpit({
   actionError = null,
   analyzingChangeId = null,
   onRegisterChange,
+  onStartDemo,
+  onStartLive,
   onSelectChange,
   onRunAnalysis,
   onOpenImpact,
@@ -89,23 +93,60 @@ export function EngineeringCockpit({
       )}
 
       {!loading && !error && modeChanges.length === 0 && (
-        <StateBlock
-          kind="empty"
-          title="No engineering changes registered"
-          message={`${
-            dataMode === 'LIVE'
-              ? 'Select a Jira project and choose a changed part or issue to run live dependency analysis, or switch to DEMO to explore seeded scenarios.'
-              : 'Register a seeded synthetic change (for example P-204 to P-204B) to inspect impact analysis.'
-          }${
-            otherModeCount > 0
-              ? ` (${otherModeCount} change(s) exist in ${
-                  dataMode === 'LIVE' ? 'DEMO (Seeded Data)' : 'LIVE Jira Project'
-                } mode.)`
-              : ''
-          }`}
-          actionLabel="Register change"
-          onAction={onRegisterChange}
-        />
+        <div style={{ display: 'grid', gap: '14px' }}>
+          <StateBlock
+            kind="empty"
+            title="No engineering changes registered"
+            message={`${
+              dataMode === 'LIVE'
+                ? 'Choose how you want to start: inspect or seed a Jira project, or try the built-in P-204 automotive connector example right away.'
+                : 'Load the built-in P-204 → P-204B example (or P-999 → P-999B no-impact control) to run an instant engineering impact check.'
+            }${
+              otherModeCount > 0
+                ? ` (${otherModeCount} change(s) exist in ${
+                    dataMode === 'LIVE' ? 'DEMO (Seeded Data)' : 'LIVE Jira Project'
+                  } mode.)`
+                : ''
+            }`}
+          />
+          <div
+            className="ps-form-grid"
+            role="region"
+            aria-label="First-run getting started options"
+          >
+            <article className="ps-card" style={{ margin: 0 }}>
+              <h3 className="ps-section-header__title" style={{ fontSize: '15px' }}>
+                Option 1 — Try built-in DEMO (P-204 → P-204B)
+              </h3>
+              <p className="ps-field__hint" style={{ marginTop: '6px', marginBottom: '12px' }}>
+                Walk through a complete supplier change across assemblies, vehicle variants, specs, and evidence gaps with zero Jira writes required.
+              </p>
+              <button
+                type="button"
+                className="ps-btn ps-btn-primary"
+                onClick={onStartDemo ?? onRegisterChange}
+              >
+                Try built-in DEMO P-204 example
+              </button>
+            </article>
+
+            <article className="ps-card" style={{ margin: 0 }}>
+              <h3 className="ps-section-header__title" style={{ fontSize: '15px' }}>
+                Option 2 — Scan or seed a Jira project
+              </h3>
+              <p className="ps-field__hint" style={{ marginTop: '6px', marginBottom: '12px' }}>
+                Scan an existing Jira project read-only, or create 10 clearly labeled sample issues in a sandbox project to test live tracking and Rovo.
+              </p>
+              <button
+                type="button"
+                className="ps-btn"
+                onClick={onStartLive ?? onRegisterChange}
+              >
+                Scan or seed a Jira project
+              </button>
+            </article>
+          </div>
+        </div>
       )}
 
       {!loading && !error && modeChanges.length > 0 && (

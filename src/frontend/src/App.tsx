@@ -659,6 +659,14 @@ export function App({
             actionError={actionError}
             analyzingChangeId={analyzingChangeId}
             onRegisterChange={() => navigate('register')}
+            onStartDemo={() => {
+              handleChangeDataMode('DEMO');
+              navigate('register');
+            }}
+            onStartLive={() => {
+              handleChangeDataMode('LIVE');
+              navigate('register');
+            }}
             onSelectChange={(id) => setSelectedChangeId(id)}
             onRunAnalysis={(id) => void handleRunAnalysis(id)}
             onOpenImpact={handleOpenImpact}

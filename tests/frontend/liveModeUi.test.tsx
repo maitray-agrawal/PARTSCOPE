@@ -613,4 +613,82 @@ describe('[ui-interaction] Guided LIVE Jira workflow, Impact Summary, and Clicka
       expect(screen.getByTestId('live-sample-seed-result')).toBeInTheDocument();
     });
   });
+
+  it('Phase 2.4: first-run screen offers clear DEMO & LIVE options, handles 0 accessible projects and 403 permission-denied cleanly with zero PART prefill', async () => {
+    const user = userEvent.setup();
+    const { service } = createLiveBackendHarness();
+
+    // Override listProjects -> [] and seedLiveSampleData -> PERMISSION_DENIED (no Create Issues permission)
+    const freshSiteService: PartscopeService = {
+      ...service,
+      listProjects: async () => ({
+        ok: true,
+        data: { projects: [], hostProjectKey: null },
+      }),
+      seedLiveSampleData: async () => ({
+        ok: false,
+        error: {
+          code: 'PERMISSION_DENIED',
+          message:
+            'Jira rejected issue creation with HTTP 403. Verify Create Issues permission and write:jira-work scope.',
+        },
+      }),
+    };
+
+    render(
+      <App
+        service={freshSiteService}
+        serviceMode="mock"
+        initialDataMode="LIVE"
+        initialScreen="cockpit"
+      />
+    );
+
+    // Unmistakable two-option first screen on empty workspace
+    await waitFor(() => {
+      expect(
+        screen.getByRole('region', { name: /First-run getting started options/i })
+      ).toBeInTheDocument();
+    });
+    expect(
+      screen.getByRole('button', { name: /Try built-in DEMO P-204 example/i })
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: /Scan or seed a Jira project/i })
+    ).toBeInTheDocument();
+
+    // Enter LIVE workflow on a site with zero accessible projects -> friendly message, no blank screen, no PART prefill
+    await user.click(
+      screen.getByRole('button', { name: /Scan or seed a Jira project/i })
+    );
+    await waitFor(() => {
+      expect(
+        screen.getByText(/No accessible Jira projects found for your account/i)
+      ).toBeInTheDocument();
+    });
+    const projectKeyInput = screen.getByLabelText(/Jira project key \*/i) as HTMLInputElement;
+    expect(projectKeyInput.value).toBe('');
+
+    // Attempting sample seeding without Create Issues permission surfaces friendly error
+    await user.type(projectKeyInput, 'NOPRIV');
+    await user.click(
+      screen.getByRole('button', { name: /Create sample engineering data/i })
+    );
+    await user.click(
+      await screen.findByRole('button', { name: /Create up to 10 sample issues/i })
+    );
+    await waitFor(() => {
+      expect(screen.getByText(/Verify Create Issues permission/i)).toBeInTheDocument();
+    });
+
+    // Clicking Try built-in DEMO P-204 example switches cleanly to DEMO mode
+    await user.click(
+      screen.getByRole('button', { name: /Try built-in DEMO P-204 example/i })
+    );
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: /Fill P-204 → P-204B example/i })
+      ).toBeInTheDocument();
+    });
+  });
 });

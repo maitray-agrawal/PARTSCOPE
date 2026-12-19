@@ -744,8 +744,8 @@ export function ChangeRegistrationForm({
           </div>
           <p className="ps-section-header__desc">
             {dataMode === 'LIVE'
-              ? 'Scan your real Jira project issues, links, components, labels, and part numbers to compute deterministic downstream impact.'
-              : 'Use the seeded P-204 → P-204B or P-999 → P-999B synthetic datasets to verify PARTSCOPE rules without touching Jira issues.'}
+              ? 'Scan your real Jira project issues, links, components, labels, and part numbers to see downstream impact before approving changes.'
+              : 'Explore a ready-to-run automotive connector change (P-204 → P-204B or P-999 → P-999B) without modifying any Jira issues.'}
           </p>
         </div>
         <div className="ps-row-actions">
@@ -797,6 +797,32 @@ export function ChangeRegistrationForm({
                 actionLabel={onReloadProjects ? 'Retry project list' : undefined}
                 onAction={onReloadProjects}
               />
+            </div>
+          )}
+
+          {!loadingProjects && !projectsError && projects.length === 0 && (
+            <div
+              className="ps-inline-alert ps-inline-alert--warning"
+              role="status"
+              style={{ marginBottom: '10px' }}
+            >
+              <div>
+                <strong>No accessible Jira projects found for your account.</strong> Check
+                that you have <em>Browse Projects</em> access on at least one Jira project
+                (or type a project key below), or explore the built-in P-204 example with
+                zero Jira writes.
+              </div>
+              {onChangeDataMode && (
+                <div style={{ marginTop: '8px' }}>
+                  <button
+                    type="button"
+                    className="ps-btn ps-btn-primary"
+                    onClick={() => onChangeDataMode('DEMO')}
+                  >
+                    Try built-in DEMO P-204 example
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
