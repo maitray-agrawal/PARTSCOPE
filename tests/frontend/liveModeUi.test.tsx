@@ -562,4 +562,55 @@ describe('[ui-interaction] Guided LIVE Jira workflow, Impact Summary, and Clicka
       ).toBeInTheDocument();
     });
   });
+
+  it('disables sample confirmation and trigger buttons on double-click / while in-flight', async () => {
+    const user = userEvent.setup();
+    const { service } = createLiveBackendHarness({ failScanWith: 'EMPTY' });
+
+    let callCount = 0;
+    const seedGate: {
+      resolve?: (value: Awaited<ReturnType<NonNullable<typeof service.seedLiveSampleData>>>) => void;
+    } = {};
+    const origSeed = service.seedLiveSampleData!;
+    service.seedLiveSampleData = async (req) => {
+      callCount += 1;
+      const actual = await origSeed(req);
+      return new Promise((resolve) => {
+        seedGate.resolve = () => resolve(actual);
+      });
+    };
+
+    render(
+      <App
+        service={service}
+        serviceMode="mock"
+        initialDataMode="LIVE"
+        initialScreen="register"
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByLabelText(/Accessible Jira projects/i)).toBeInTheDocument();
+    });
+
+    await user.click(
+      screen.getByRole('button', { name: /Create sample engineering data/i })
+    );
+    const confirmBtn = await screen.findByRole('button', {
+      name: /Create up to 10 sample issues/i,
+    });
+    await user.click(confirmBtn);
+
+    // Confirm button becomes disabled & reads Submitting… while in flight
+    await waitFor(() => {
+      const submittingBtn = screen.getByRole('button', { name: /Submitting…/i });
+      expect(submittingBtn).toBeDisabled();
+    });
+    expect(callCount).toBe(1);
+
+    seedGate.resolve?.(await origSeed({ projectKey: 'PSQA' }));
+    await waitFor(() => {
+      expect(screen.getByTestId('live-sample-seed-result')).toBeInTheDocument();
+    });
+  });
 });

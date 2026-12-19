@@ -9,6 +9,7 @@ import { createRovoActionHandlers } from '../../src/rovo/rovoActions';
 import {
   JiraIntegrationService,
   type JiraHttpResponse,
+  type JiraProjectIssueTypeSummary,
   type JiraRequestExecutor,
 } from '../../src/backend/services/JiraIntegrationService';
 import { LiveSampleDataService } from '../../src/backend/services/LiveSampleDataService';
@@ -63,7 +64,11 @@ interface SimulatedIssue {
 function createSimulatedJiraHarness(options?: {
   projectKey?: string;
   linkTypes?: Array<{ id: string; name: string; inward: string; outward: string }>;
+  issueTypes?: JiraProjectIssueTypeSummary[];
+  simulateJqlLag?: boolean;
+  createDelayMs?: number;
   failCreateOnCall?: number;
+  failCreateWith400OnCall?: number;
   failProjectLookupStatus?: number;
   failCreateStatus?: number;
 }) {
@@ -89,6 +94,13 @@ function createSimulatedJiraHarness(options?: {
         id: '10001',
         key: projectKey,
         name: `${projectKey} Sandbox`,
+        ...(options?.issueTypes !== undefined ? { issueTypes: options.issueTypes } : {}),
+      });
+    }
+
+    if (method === 'GET' && rawUrl.includes('/rest/api/3/issue/createmeta/')) {
+      return jsonResponse(200, {
+        issueTypes: options?.issueTypes ?? [],
       });
     }
 
@@ -100,6 +112,9 @@ function createSimulatedJiraHarness(options?: {
       rawUrl.includes('/rest/api/3/search/jql') &&
       (method === 'POST' || method === 'GET')
     ) {
+      if (options?.simulateJqlLag) {
+        return jsonResponse(200, { issues: [], isLast: true });
+      }
       let jql = '';
       if (method === 'POST') {
         const body = JSON.parse(init?.body ?? '{}') as { jql?: string };
@@ -145,10 +160,24 @@ function createSimulatedJiraHarness(options?: {
     }
 
     if (method === 'POST' && rawUrl.endsWith('/rest/api/3/issue')) {
+      if (options?.createDelayMs) {
+        await new Promise((resolve) => setTimeout(resolve, options.createDelayMs));
+      }
       createCalls += 1;
       if (options?.failCreateStatus) {
         return jsonResponse(options.failCreateStatus, {
           errorMessages: ['Forbidden: CREATE_ISSUES missing'],
+        });
+      }
+      if (
+        options?.failCreateWith400OnCall &&
+        createCalls === options.failCreateWith400OnCall
+      ) {
+        return jsonResponse(400, {
+          errorMessages: [],
+          errors: {
+            customfield_10042: 'Target Environment is required.',
+          },
         });
       }
       if (options?.failCreateOnCall && createCalls === options.failCreateOnCall) {
@@ -158,7 +187,7 @@ function createSimulatedJiraHarness(options?: {
         fields: {
           summary: string;
           description?: { content?: Array<{ content?: Array<{ text?: string }> }> };
-          issuetype?: { name?: string };
+          issuetype?: { name?: string; id?: string };
           labels?: string[];
         };
       };
@@ -167,12 +196,16 @@ function createSimulatedJiraHarness(options?: {
       seq += 1;
       const desc =
         payload.fields.description?.content?.[0]?.content?.[0]?.text ?? '';
+      const resolvedTypeName =
+        payload.fields.issuetype?.name ??
+        options?.issueTypes?.find((t) => t.id === payload.fields.issuetype?.id)?.name ??
+        'Task';
       issues.push({
         id,
         key,
         summary: payload.fields.summary,
         descriptionText: desc,
-        issueType: payload.fields.issuetype?.name ?? 'Task',
+        issueType: resolvedTypeName,
         labels: payload.fields.labels ?? [],
         links: [],
       });
@@ -385,7 +418,11 @@ describe('LiveSampleDataService & Sample Jira Seeder (Mocked)', () => {
       LIVE_SAMPLE_ISSUE_BLUEPRINTS[1],
       LIVE_SAMPLE_ISSUE_BLUEPRINTS[2],
     ];
-    const service = new LiveSampleDataService(harness.jiraClient, oversizedBlueprints);
+    const service = new LiveSampleDataService(
+      harness.jiraClient,
+      new InMemoryStorageAdapter(),
+      oversizedBlueprints
+    );
 
     await expect(
       service.seedSampleProjectData({ projectKey: 'CAP' }, 'acct-engineer-1')
@@ -510,5 +547,124 @@ describe('LiveSampleDataService & Sample Jira Seeder (Mocked)', () => {
     const rovoEv = rovoEvRes.data as RovoEvidenceActionResponse;
     expect(rovoEv.gapSummary.missing).toBeGreaterThanOrEqual(1);
     expect(harness.getCreateCalls()).toBe(10);
+  });
+
+  it('10. JQL lag simulation: KVS marker prevents duplicates even when JQL search returns empty right after creation', async () => {
+    const harness = createSimulatedJiraHarness({
+      projectKey: 'LAG',
+      simulateJqlLag: true,
+    });
+    const storage = new InMemoryStorageAdapter();
+    const service = new LiveSampleDataService(harness.jiraClient, storage);
+
+    const first = await service.seedSampleProjectData(
+      { projectKey: 'LAG' },
+      'acct-user-a'
+    );
+    expect(first.createdIssueKeys).toHaveLength(10);
+    expect(harness.getCreateCalls()).toBe(10);
+
+    // Different caller immediately retries while Jira JQL still lags (returns [])
+    const second = await service.seedSampleProjectData(
+      { projectKey: 'LAG' },
+      'acct-user-b'
+    );
+    expect(second.alreadyExisted).toBe(true);
+    expect(second.createdIssueKeys).toHaveLength(0);
+    expect(second.reusedIssueKeys).toHaveLength(10);
+    expect(harness.getCreateCalls()).toBe(10);
+  });
+
+  it('11. Server-side concurrency guard rejects rapid duplicate triggers with CONFLICT without duplicate writes', async () => {
+    const harness = createSimulatedJiraHarness({
+      projectKey: 'RACE',
+      createDelayMs: 15,
+    });
+    const storage = new InMemoryStorageAdapter();
+    const service = new LiveSampleDataService(harness.jiraClient, storage);
+
+    const [p1, p2] = await Promise.allSettled([
+      service.seedSampleProjectData({ projectKey: 'RACE' }, 'acct-user-1'),
+      service.seedSampleProjectData({ projectKey: 'RACE' }, 'acct-user-1'),
+    ]);
+
+    const fulfilled = [p1, p2].filter((r) => r.status === 'fulfilled');
+    const rejected = [p1, p2].filter((r) => r.status === 'rejected');
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    expect((rejected[0] as PromiseRejectedResult).reason).toMatchObject({
+      code: 'CONFLICT',
+    });
+    expect(harness.getCreateCalls()).toBe(10);
+  });
+
+  it('12. Discovers team-managed issue types via project metadata and rejects cleanly if none are usable', async () => {
+    const teamManaged = createSimulatedJiraHarness({
+      projectKey: 'TM',
+      issueTypes: [
+        { id: '10010', name: 'Work Item', subtask: false },
+        { id: '10011', name: 'Subtask', subtask: true },
+        { id: '10012', name: 'Epic', subtask: false, hierarchyLevel: 1 },
+      ],
+    });
+    const tmService = new LiveSampleDataService(
+      teamManaged.jiraClient,
+      new InMemoryStorageAdapter()
+    );
+    const tmRes = await tmService.seedSampleProjectData(
+      { projectKey: 'TM' },
+      'acct-tm-1'
+    );
+    expect(tmRes.createdIssueKeys).toHaveLength(10);
+    expect(teamManaged.issues.every((i) => i.issueType === 'Work Item')).toBe(true);
+    expect(
+      tmRes.warnings.some((w) => w.includes('Used project issue type "Work Item"'))
+    ).toBe(true);
+
+    const subtaskOnly = createSimulatedJiraHarness({
+      projectKey: 'ONLYSUB',
+      issueTypes: [{ id: '10099', name: 'Sub-task', subtask: true }],
+    });
+    const noTypeService = new LiveSampleDataService(
+      subtaskOnly.jiraClient,
+      new InMemoryStorageAdapter()
+    );
+    await expect(
+      noTypeService.seedSampleProjectData({ projectKey: 'ONLYSUB' }, 'acct-tm-1')
+    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+    expect(subtaskOnly.getCreateCalls()).toBe(0);
+  });
+
+  it('13. Handles HTTP 400 required-field errors clearly without retrying or creating further issues', async () => {
+    const blockedFirst = createSimulatedJiraHarness({
+      projectKey: 'REQFIRST',
+      failCreateWith400OnCall: 1,
+    });
+    const firstSvc = new LiveSampleDataService(
+      blockedFirst.jiraClient,
+      new InMemoryStorageAdapter()
+    );
+    await expect(
+      firstSvc.seedSampleProjectData({ projectKey: 'REQFIRST' }, 'acct-1')
+    ).rejects.toThrow(/customfield_10042: Target Environment is required/);
+    expect(blockedFirst.getCreateCalls()).toBe(1);
+
+    const blockedMid = createSimulatedJiraHarness({
+      projectKey: 'REQMID',
+      failCreateWith400OnCall: 3,
+    });
+    const midSvc = new LiveSampleDataService(
+      blockedMid.jiraClient,
+      new InMemoryStorageAdapter()
+    );
+    const midRes = await midSvc.seedSampleProjectData(
+      { projectKey: 'REQMID' },
+      'acct-1'
+    );
+    expect(midRes.createdIssueKeys).toEqual(['REQMID-1', 'REQMID-2']);
+    expect(midRes.partialFailureError).toContain(
+      'customfield_10042: Target Environment is required'
+    );
+    expect(blockedMid.getCreateCalls()).toBe(3);
   });
 });

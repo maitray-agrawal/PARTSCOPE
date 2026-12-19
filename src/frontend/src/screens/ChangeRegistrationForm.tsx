@@ -870,6 +870,7 @@ export function ChangeRegistrationForm({
                   className="ps-btn"
                   disabled={
                     effectiveScanning ||
+                    seedModalOpen ||
                     seedingSample ||
                     scanningAndAnalyzingSample ||
                     !service.seedLiveSampleData

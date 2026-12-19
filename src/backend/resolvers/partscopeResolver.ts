@@ -54,7 +54,7 @@ export function createPartscopeContainer(
 
   const componentService = new ComponentService(graphRepo);
   const liveProjectService = new LiveProjectService(storage, jiraClient);
-  const liveSampleDataService = new LiveSampleDataService(jiraClient);
+  const liveSampleDataService = new LiveSampleDataService(jiraClient, storage);
   const changeService = new ChangeService(
     changeRepo,
     componentService,

@@ -6,7 +6,8 @@ export interface CreateJiraIssueInput {
   projectKey: string;
   summary: string;
   description: string;
-  issueType: 'Task' | 'Bug' | 'Story';
+  issueType: string;
+  issueTypeId?: string;
   priority?: 'Highest' | 'High' | 'Medium' | 'Low';
   labels?: string[];
 }
@@ -26,10 +27,18 @@ export interface JiraIssueMatch {
   url?: string | null;
 }
 
+export interface JiraProjectIssueTypeSummary {
+  id: string;
+  name: string;
+  subtask: boolean;
+  hierarchyLevel?: number;
+}
+
 export interface JiraProjectSummary {
   id: string;
   key: string;
   name: string;
+  issueTypes?: JiraProjectIssueTypeSummary[];
 }
 
 export interface JiraProjectIssuesFetchResult {
@@ -54,6 +63,7 @@ export interface JiraClient {
     maxResults?: number
   ): Promise<JiraIssueMatch[]>;
   verifyProject?(projectKey: string): Promise<JiraProjectSummary>;
+  listProjectIssueTypes?(projectKey: string): Promise<JiraProjectIssueTypeSummary[]>;
   listProjects?(maxProjects?: number): Promise<JiraProjectSummary[]>;
   fetchProjectIssuesPaginated?(
     projectKey: string,
@@ -350,12 +360,25 @@ export class JiraIntegrationService implements JiraClient {
     const summary = typeof input?.summary === 'string' ? input.summary.trim() : '';
     const description =
       typeof input?.description === 'string' ? input.description.trim() : '';
-    const issueType = input?.issueType;
+    const issueType = typeof input?.issueType === 'string' ? input.issueType.trim() : '';
+    const issueTypeId =
+      typeof input?.issueTypeId === 'string' ? input.issueTypeId.trim() : '';
 
-    if (!ALLOWED_ISSUE_TYPES.has(issueType)) {
+    if (issueTypeId) {
+      if (
+        !issueType ||
+        issueType.toLowerCase() === 'epic' ||
+        /sub[- ]?task/i.test(issueType)
+      ) {
+        throw new PartscopeError(
+          'VALIDATION_ERROR',
+          `Unsupported Jira issueType "${issueType}".`
+        );
+      }
+    } else if (!ALLOWED_ISSUE_TYPES.has(issueType)) {
       throw new PartscopeError(
         'VALIDATION_ERROR',
-        `Unsupported Jira issueType "${String(issueType)}".`
+        `Unsupported Jira issueType "${String(input?.issueType)}".`
       );
     }
 
@@ -383,9 +406,7 @@ export class JiraIntegrationService implements JiraClient {
           key: projectKey,
         },
         summary,
-        issuetype: {
-          name: issueType,
-        },
+        issuetype: issueTypeId ? { id: issueTypeId } : { name: issueType },
         description: buildAdfDescription(description),
         ...(input.priority ? { priority: { name: input.priority } } : {}),
         ...(sanitizedLabels.length > 0 ? { labels: sanitizedLabels } : {}),
@@ -407,10 +428,13 @@ export class JiraIntegrationService implements JiraClient {
     );
 
     if (!response.ok) {
+      let rawBody = '';
       let bodySnippet = '';
       try {
-        bodySnippet = sanitizeResponseSnippet(await response.text());
+        rawBody = await response.text();
+        bodySnippet = sanitizeResponseSnippet(rawBody);
       } catch {
+        rawBody = '';
         bodySnippet = '';
       }
 
@@ -419,6 +443,50 @@ export class JiraIntegrationService implements JiraClient {
           'PERMISSION_DENIED',
           `Jira rejected issue creation with HTTP ${response.status}. Verify user permissions and write:jira-work scope.`,
           { status: response.status, ...(bodySnippet ? { responseSnippet: bodySnippet } : {}) }
+        );
+      }
+
+      if (response.status === 400) {
+        let fieldErrors: Record<string, string> = {};
+        let errorMessages: string[] = [];
+        try {
+          const errJson = JSON.parse(rawBody) as {
+            errors?: Record<string, unknown>;
+            errorMessages?: unknown[];
+          };
+          if (errJson.errors && typeof errJson.errors === 'object' && !Array.isArray(errJson.errors)) {
+            for (const [k, v] of Object.entries(errJson.errors)) {
+              if (typeof v === 'string' && v.trim()) {
+                fieldErrors[k] = v.trim();
+              }
+            }
+          }
+          if (Array.isArray(errJson.errorMessages)) {
+            errorMessages = errJson.errorMessages
+              .filter((m): m is string => typeof m === 'string' && m.trim().length > 0)
+              .map((m) => m.trim());
+          }
+        } catch {
+          fieldErrors = {};
+        }
+
+        const parts = [
+          ...Object.entries(fieldErrors).map(([k, v]) => `${k}: ${v}`),
+          ...errorMessages,
+        ];
+        const friendlySuffix =
+          parts.length > 0
+            ? ` Blocked by project rules/required fields: ${parts.join('; ')}`
+            : '';
+
+        throw new PartscopeError(
+          'JIRA_API_ERROR',
+          `Jira issue creation failed with HTTP 400.${friendlySuffix}`,
+          {
+            status: response.status,
+            ...(Object.keys(fieldErrors).length > 0 ? { fieldErrors } : {}),
+            ...(bodySnippet ? { responseSnippet: bodySnippet } : {}),
+          }
         );
       }
 
@@ -690,7 +758,12 @@ export class JiraIntegrationService implements JiraClient {
 
     const data =
       parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-        ? (parsed as { id?: unknown; key?: unknown; name?: unknown })
+        ? (parsed as {
+            id?: unknown;
+            key?: unknown;
+            name?: unknown;
+            issueTypes?: unknown[];
+          })
         : {};
     const id = typeof data.id === 'string' ? data.id.trim() : '';
     const key = typeof data.key === 'string' ? data.key.trim().toUpperCase() : '';
@@ -703,7 +776,92 @@ export class JiraIntegrationService implements JiraClient {
       );
     }
 
-    return { id, key, name };
+    const issueTypes: JiraProjectIssueTypeSummary[] | undefined = Array.isArray(
+      data.issueTypes
+    )
+      ? data.issueTypes
+          .filter(
+            (t): t is Record<string, unknown> =>
+              Boolean(t) && typeof t === 'object' && !Array.isArray(t)
+          )
+          .map((t) => ({
+            id: typeof t.id === 'string' ? t.id.trim() : String(t.id ?? ''),
+            name: typeof t.name === 'string' ? t.name.trim() : '',
+            subtask: Boolean(t.subtask),
+            ...(typeof t.hierarchyLevel === 'number'
+              ? { hierarchyLevel: t.hierarchyLevel }
+              : {}),
+          }))
+          .filter((t) => t.id.length > 0 && t.name.length > 0)
+      : undefined;
+
+    return {
+      id,
+      key,
+      name,
+      ...(issueTypes !== undefined ? { issueTypes } : {}),
+    };
+  }
+
+  /**
+   * Discovers creatable issue types for a project via
+   * GET /rest/api/3/issue/createmeta/{projectKey}/issuetypes when not already present on verifyProject.
+   */
+  public async listProjectIssueTypes(
+    projectKey: string
+  ): Promise<JiraProjectIssueTypeSummary[]> {
+    const validatedProjectKey = validateProjectKey(projectKey);
+    const response = await this.requestWithRetry(
+      route`/rest/api/3/issue/createmeta/${validatedProjectKey}/issuetypes`,
+      {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+        },
+      },
+      `listing issue types for Jira project "${validatedProjectKey}"`
+    );
+
+    if (!response.ok) {
+      if (response.status === 404) {
+        return [];
+      }
+      if (response.status === 401 || response.status === 403) {
+        throw new PartscopeError(
+          'PERMISSION_DENIED',
+          `Jira rejected issue type discovery for "${validatedProjectKey}" with HTTP ${response.status}.`
+        );
+      }
+      return [];
+    }
+
+    try {
+      const parsed = (await response.json()) as {
+        issueTypes?: unknown[];
+        values?: unknown[];
+      };
+      const raw = Array.isArray(parsed?.issueTypes)
+        ? parsed.issueTypes
+        : Array.isArray(parsed?.values)
+        ? parsed.values
+        : [];
+      return raw
+        .filter(
+          (t): t is Record<string, unknown> =>
+            Boolean(t) && typeof t === 'object' && !Array.isArray(t)
+        )
+        .map((t) => ({
+          id: typeof t.id === 'string' ? t.id.trim() : String(t.id ?? ''),
+          name: typeof t.name === 'string' ? t.name.trim() : '',
+          subtask: Boolean(t.subtask),
+          ...(typeof t.hierarchyLevel === 'number'
+            ? { hierarchyLevel: t.hierarchyLevel }
+            : {}),
+        }))
+        .filter((t) => t.id.length > 0 && t.name.length > 0);
+    } catch {
+      return [];
+    }
   }
 
   /**
