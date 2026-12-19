@@ -627,7 +627,11 @@ export class RovoIntegrationService {
       const hiddenNote =
         'Some items were hidden because you lack permission to view the linked Jira issue(s).';
       const hasHidden = resolvedAssessment.warnings.includes(hiddenNote);
-      const summary = `${originPrefix} Change ${resolvedAssessment.changeId}: ${matchingEvidence.length} matching evidence record(s) (${gapSummary.conflicting} CONFLICTING, ${gapSummary.missing} MISSING, ${gapSummary.outdated} OUTDATED, ${gapSummary.current} CURRENT).${hasHidden ? ` ${hiddenNote}` : ''}`;
+      const liveNote =
+        mode === 'LIVE'
+          ? ' LIVE evidence is inferred from Jira metadata and needs human confirmation.'
+          : '';
+      const summary = `${originPrefix} Change ${resolvedAssessment.changeId}: ${matchingEvidence.length} matching evidence record(s) (${gapSummary.conflicting} CONFLICTING, ${gapSummary.missing} MISSING, ${gapSummary.outdated} OUTDATED, ${gapSummary.current} CURRENT).${liveNote}${hasHidden ? ` ${hiddenNote}` : ''}`;
 
       return {
         summary,
@@ -749,12 +753,16 @@ export class RovoIntegrationService {
     const hasHidden =
       assessment.warnings.includes(hiddenNote) ||
       resolutionNotes.some((n) => n.includes('hidden because you lack permission'));
+    const liveNote =
+      mode === 'LIVE'
+        ? ' LIVE evidence is inferred from Jira metadata and needs human confirmation.'
+        : '';
     const summary = [
       `${originPrefix} Change ${assessment.changeId}: ${assessment.summaryCounts.totalFindings} affected downstream record(s)`,
       `(${impactSummary.vehicleVariantsAffected} vehicle variant(s), ${impactSummary.componentsAffected} component(s),`,
       `${impactSummary.specificationsAndValidationAffected} spec/validation procedure(s), ${impactSummary.qualityInvestigationsAffected} quality investigation(s));`,
       `classifications: ${byClassification.CONFIRMED} CONFIRMED, ${byClassification.POTENTIAL} POTENTIAL, ${byClassification.UNKNOWN} UNKNOWN;`,
-      `${impactSummary.evidenceGapCount} evidence gap(s) detected requiring human review.${hasHidden ? ` ${hiddenNote}` : ''}`,
+      `${impactSummary.evidenceGapCount} evidence gap(s) detected requiring human review.${liveNote}${hasHidden ? ` ${hiddenNote}` : ''}`,
     ].join(' ');
 
     const buildBoundedResponse = (itemLimit: number): RovoContextInvestigation => {

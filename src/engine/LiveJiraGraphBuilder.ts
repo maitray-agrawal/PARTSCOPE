@@ -512,8 +512,8 @@ function buildIssueEvidenceRecord(params: {
     status = 'CONFLICTING';
     reasons.push(
       conflictWithEvIds.length > 0
-        ? `Conflicting status or disposition relative to ${conflictWithEvIds.join(', ')}.`
-        : `Issue status/labels indicate conflict (${issue.status}).`
+        ? `Marked as conflicting in Jira relative to ${conflictWithEvIds.join(', ')} (inferred from Jira metadata).`
+        : `Marked as conflicting in Jira (${issue.status}) — inferred from Jira metadata.`
     );
   } else if (missingDescription || missingVerificationLink) {
     status = 'MISSING';
@@ -521,22 +521,22 @@ function buildIssueEvidenceRecord(params: {
       reasons.push('Jira description is empty or lacks verifiable engineering detail.');
     }
     if (missingVerificationLink) {
-      reasons.push('No Jira issue links document downstream or verification traceability.');
+      reasons.push('No verification linked in Jira.');
     }
   } else if (isOlderThanRoot || isOlderThanThreshold || hasOutdatedLabel) {
     status = 'OUTDATED';
     if (isOlderThanRoot) {
-      reasons.push('Last updated before the changed engineering item.');
+      reasons.push('Not updated since the change was registered.');
     }
     if (isOlderThanThreshold) {
-      reasons.push('Last updated over 90 days ago.');
+      reasons.push('Not updated in over 90 days (inferred from Jira metadata).');
     }
     if (hasOutdatedLabel) {
-      reasons.push('Tagged as outdated or superseded.');
+      reasons.push('Tagged as outdated or superseded in Jira.');
     }
   } else {
     reasons.push(
-      `Jira ticket ${issue.key} (${issue.status}) has complete description and link context.`
+      `Jira ticket ${issue.key} (${issue.status}) has description and link context — inferred from Jira metadata (heuristic), needs human confirmation.`
     );
   }
 

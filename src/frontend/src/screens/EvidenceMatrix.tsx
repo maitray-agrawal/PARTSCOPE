@@ -311,6 +311,9 @@ export function EvidenceMatrix({
           </h2>
           <p className="ps-section-header__desc">
             Source provenance, revision status, and explicit evidence gaps across {allRows.length} finding-evidence link(s).
+            {(assessment.mode ?? change.mode) === 'LIVE'
+              ? ' LIVE evidence is inferred from Jira metadata (heuristic) and requires human confirmation.'
+              : ''}
           </p>
         </div>
         {onBackToImpact && (

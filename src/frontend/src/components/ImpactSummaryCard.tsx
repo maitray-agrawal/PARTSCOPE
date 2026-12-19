@@ -32,6 +32,9 @@ export function ImpactSummaryCard({
           </h3>
           <p className="ps-field__hint">
             Calculated directly from dependency paths and linked evidence — not AI-generated estimates.
+            {summary.mode === 'LIVE'
+              ? ' LIVE evidence is inferred from Jira metadata (heuristic) and requires human confirmation.'
+              : ''}
           </p>
         </div>
         <span
