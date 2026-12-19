@@ -68,6 +68,74 @@ export class InvalidPartNumberRegexError extends Error {
   }
 }
 
+const MAX_SCAN_TEXT_LEN = 20_000;
+const MAX_MATCHES_PER_ISSUE = 50;
+const MAX_REGEX_ALTERNATIONS = 12;
+
+function hasUnsafeRegexConstructs(pattern: string): string | null {
+  if (/\\[1-9]/.test(pattern)) {
+    return 'Part number regex backreferences are not permitted.';
+  }
+  if (/\(\?(?:=|!|<=|<!)/.test(pattern)) {
+    return 'Part number regex lookaround assertions are not permitted.';
+  }
+  if ((pattern.match(/\|/g) ?? []).length > MAX_REGEX_ALTERNATIONS) {
+    return `Part number regex exceeds maximum of ${MAX_REGEX_ALTERNATIONS} alternations.`;
+  }
+  if (/(?:[+*]|\{\d+(?:,\d*)?\})(?:[+*]|\{\d+(?:,\d*)?\})/.test(pattern)) {
+    return 'Part number regex contains chained quantifiers.';
+  }
+
+  // Track group stack to detect nested quantifiers or alternation inside quantified groups.
+  const stack: Array<{ hasQuantifier: boolean; hasAlternation: boolean }> = [];
+  let inCharClass = false;
+  for (let i = 0; i < pattern.length; i += 1) {
+    const ch = pattern[i];
+    if (ch === '\\') {
+      i += 1;
+      continue;
+    }
+    if (ch === '[') {
+      inCharClass = true;
+      continue;
+    }
+    if (ch === ']' && inCharClass) {
+      inCharClass = false;
+      continue;
+    }
+    if (inCharClass) continue;
+
+    if (ch === '(') {
+      stack.push({ hasQuantifier: false, hasAlternation: false });
+      continue;
+    }
+    if (ch === '|') {
+      if (stack.length > 0) {
+        stack[stack.length - 1].hasAlternation = true;
+      }
+      continue;
+    }
+    if (ch === '+' || ch === '*' || ch === '{') {
+      if (stack.length > 0) {
+        stack[stack.length - 1].hasQuantifier = true;
+      }
+      continue;
+    }
+    if (ch === ')') {
+      const closed = stack.pop();
+      const next = pattern[i + 1];
+      const quantified = next === '+' || next === '*' || next === '{';
+      if (closed && quantified && (closed.hasQuantifier || closed.hasAlternation)) {
+        return 'Part number regex contains unsafe nested quantifiers or quantified alternation.';
+      }
+      if (closed && stack.length > 0 && (closed.hasQuantifier || quantified)) {
+        stack[stack.length - 1].hasQuantifier = true;
+      }
+    }
+  }
+  return null;
+}
+
 export function compilePartNumberRegex(pattern?: string): RegExp {
   const effective =
     typeof pattern === 'string' && pattern.trim().length > 0
@@ -80,11 +148,9 @@ export function compilePartNumberRegex(pattern?: string): RegExp {
     );
   }
 
-  // Reject basic nested-quantifier shapes prone to catastrophic backtracking.
-  if (/\([^)]*[+*][^)]*\)[+*]/.test(effective)) {
-    throw new InvalidPartNumberRegexError(
-      'Part number regex contains unsafe nested quantifiers.'
-    );
+  const unsafeReason = hasUnsafeRegexConstructs(effective);
+  if (unsafeReason) {
+    throw new InvalidPartNumberRegexError(unsafeReason);
   }
 
   try {
@@ -227,12 +293,18 @@ export function extractPartTokens(
   excludedJiraKeys: ReadonlySet<string>
 ): string[] {
   if (!text) return [];
+  const boundedText =
+    text.length > MAX_SCAN_TEXT_LEN ? text.slice(0, MAX_SCAN_TEXT_LEN) : text;
   const matcher = new RegExp(regex.source, regex.flags.includes('g') ? regex.flags : `${regex.flags}g`);
   const found = new Set<string>();
   let match: RegExpExecArray | null;
   let guard = 0;
 
-  while ((match = matcher.exec(text)) !== null && guard < 200) {
+  while (
+    (match = matcher.exec(boundedText)) !== null &&
+    guard < 200 &&
+    found.size < MAX_MATCHES_PER_ISSUE
+  ) {
     guard += 1;
     const token = match[0]?.trim().toUpperCase();
     if (!token || token.length < 3 || token.length > 48) {
