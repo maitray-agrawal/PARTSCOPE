@@ -9,6 +9,7 @@
     "typecheck:ui": "npm --prefix src/frontend run typecheck",
     "lint": "eslint src tests",
     "test": "vitest run",
+    "test:e2e": "playwright test",
     "build:backend": "tsc -p tsconfig.build.json",
     "build:ui": "npm --prefix src/frontend run build",
     "build": "npm run build:backend && npm run build:ui",
@@ -22,10 +23,13 @@
     "@forge/resolver": "^2.0.2"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
     "@eslint/js": "^9.24.0",
+    "@playwright/test": "^1.66.1",
     "@types/node": "^22.14.0",
     "@vitest/coverage-v8": "^3.2.7",
     "eslint": "^9.24.0",
+    "fast-check": "^5.0.1",
     "jsdom": "^26.1.0",
     "typescript": "^5.8.2",
     "typescript-eslint": "^8.29.0",
