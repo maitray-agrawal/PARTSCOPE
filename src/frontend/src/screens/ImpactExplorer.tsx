@@ -400,7 +400,11 @@ export function ImpactExplorer({
           <span className="ps-kpi-card__value">
             {counts.byClassification.CONFIRMED}
           </span>
-          <span className="ps-kpi-card__sub">Explicit source record</span>
+          <span className="ps-kpi-card__sub">
+            {assessment.mode === 'LIVE'
+              ? 'Explicit Jira dependency link — still needs engineering review'
+              : 'Explicit source record'}
+          </span>
         </article>
         <article className="ps-kpi-card">
           <span className="ps-kpi-card__label">Potential / Unknown</span>
@@ -471,7 +475,10 @@ export function ImpactExplorer({
               <div className="ps-graph-wrap" role="region" aria-label="Dependency graph">
                 <div className="ps-graph-legend">
                   <span>
-                    <strong>✓ Solid border:</strong> CONFIRMED
+                    <strong>✓ Solid border:</strong>{' '}
+                    {assessment.mode === 'LIVE'
+                      ? 'Confirmed in Jira (explicit dependency link)'
+                      : 'CONFIRMED'}
                   </span>
                   <span>
                     <strong>◐ Dashed border:</strong> POTENTIAL
@@ -644,6 +651,7 @@ export function ImpactExplorer({
                   <StatusBadge
                     status={selectedFinding.classification}
                     prefix="Classification"
+                    mode={assessment.mode}
                   />
                   <EvidenceChip status={selectedFinding.evidenceStatusSummary} />
                 </div>

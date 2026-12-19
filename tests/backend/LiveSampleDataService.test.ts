@@ -553,6 +553,8 @@ describe('LiveSampleDataService & Sample Jira Seeder (Mocked)', () => {
     expect(rovoCtx.projectKey).toBe('KAN');
     expect(rovoCtx.summary).toContain(change.id);
     expect(rovoCtx.summary).toContain('9 affected downstream');
+    expect(rovoCtx.summary).toContain('Confirmed in Jira (explicit dependency link)');
+    expect(rovoCtx.summary).toContain('A recorded Jira dependency relationship still needs engineering review.');
     expect(rovoCtx.evidenceGaps.some((g) => g.status === 'MISSING')).toBe(true);
 
     const rovoEvRes = await rovoHandlers.getEvidence(

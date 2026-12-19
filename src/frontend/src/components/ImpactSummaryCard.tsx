@@ -105,7 +105,7 @@ export function ImpactSummaryCard({
                     <strong>{item.code}</strong>
                   </span>
                   <span>{item.name}</span>
-                  <StatusBadge status={item.classification} />
+                  <StatusBadge status={item.classification} mode={summary.mode} />
                   <EvidenceChip status={item.evidenceStatus} />
                 </div>
                 <div className="ps-review-queue__meta">

@@ -386,7 +386,11 @@ export function EvidenceMatrix({
                 }
               >
                 <option value="ALL">All classifications</option>
-                <option value="CONFIRMED">CONFIRMED</option>
+                <option value="CONFIRMED">
+                  {assessment.mode === 'LIVE'
+                    ? 'Confirmed in Jira (explicit dependency link)'
+                    : 'CONFIRMED'}
+                </option>
                 <option value="POTENTIAL">POTENTIAL</option>
                 <option value="UNKNOWN">UNKNOWN</option>
               </select>
@@ -530,6 +534,7 @@ export function EvidenceMatrix({
                           <StatusBadge
                             status={row.classification}
                             prefix="Classification"
+                            mode={assessment.mode}
                           />
                         </td>
                         <td>
@@ -587,6 +592,7 @@ export function EvidenceMatrix({
                     <StatusBadge
                       status={inspectedRow.classification}
                       prefix="Classification"
+                      mode={assessment.mode}
                     />
                   </div>
                   <dl className="ps-detail-panel__kv">

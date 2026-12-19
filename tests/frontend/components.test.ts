@@ -35,6 +35,16 @@ describe('PARTSCOPE reusable UI components', () => {
     expect(confirmedHtml).toContain('ps-badge--confirmed');
     expect(confirmedHtml).toContain('aria-hidden="true"');
 
+    const demoConfirmedHtml = render(StatusBadge, { status: 'CONFIRMED', mode: 'DEMO' });
+    expect(demoConfirmedHtml).toContain('CONFIRMED');
+    expect(demoConfirmedHtml).toContain('Confirmed by explicit source record');
+
+    const liveConfirmedHtml = render(StatusBadge, { status: 'CONFIRMED', mode: 'LIVE' });
+    expect(liveConfirmedHtml).toContain('Confirmed in Jira (explicit dependency link)');
+    expect(liveConfirmedHtml).toContain(
+      'A recorded Jira dependency relationship; it still needs engineering review.'
+    );
+
     const potentialHtml = render(StatusBadge, { status: 'POTENTIAL' });
     expect(potentialHtml).toContain('POTENTIAL');
     expect(potentialHtml).toContain('ps-badge--potential');

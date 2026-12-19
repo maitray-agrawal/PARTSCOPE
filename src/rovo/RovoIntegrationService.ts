@@ -977,15 +977,19 @@ export class RovoIntegrationService {
     const hasHidden =
       assessment.warnings.includes(hiddenNote) ||
       resolutionNotes.some((n) => n.includes('hidden because you lack permission'));
+    const confirmedSummaryLabel =
+      mode === 'LIVE'
+        ? 'Confirmed in Jira (explicit dependency link)'
+        : 'CONFIRMED';
     const liveNote =
       mode === 'LIVE'
-        ? ' LIVE evidence is inferred from Jira metadata and needs human confirmation.'
+        ? ' LIVE evidence is inferred from Jira metadata and needs human confirmation. A recorded Jira dependency relationship still needs engineering review.'
         : '';
     const summary = [
       `${originPrefix} Change ${assessment.changeId}: ${assessment.summaryCounts.totalFindings} affected downstream record(s)`,
       `(${impactSummary.vehicleVariantsAffected} vehicle variant(s), ${impactSummary.componentsAffected} component(s),`,
       `${impactSummary.specificationsAndValidationAffected} spec/validation procedure(s), ${impactSummary.qualityInvestigationsAffected} quality investigation(s));`,
-      `classifications: ${byClassification.CONFIRMED} CONFIRMED, ${byClassification.POTENTIAL} POTENTIAL, ${byClassification.UNKNOWN} UNKNOWN;`,
+      `classifications: ${byClassification.CONFIRMED} ${confirmedSummaryLabel}, ${byClassification.POTENTIAL} POTENTIAL, ${byClassification.UNKNOWN} UNKNOWN;`,
       `${impactSummary.evidenceGapCount} evidence gap(s) detected requiring human review.${liveNote}${hasHidden ? ` ${hiddenNote}` : ''}`,
     ].join(' ');
 

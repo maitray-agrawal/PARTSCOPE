@@ -1,4 +1,5 @@
 import type {
+  AnalysisDataMode,
   AssessmentApprovalStatus,
   EngineeringChangeStatus,
   RelationshipClassification,
@@ -116,14 +117,26 @@ const STATUS_META: Record<AnyStatusValue, BadgeMeta> = {
 export interface StatusBadgeProps {
   status: AnyStatusValue;
   prefix?: string;
+  mode?: AnalysisDataMode;
 }
+
+const LIVE_CONFIRMED_META: BadgeMeta = {
+  icon: '✓',
+  label: 'Confirmed in Jira (explicit dependency link)',
+  toneClass: 'ps-badge--confirmed',
+  description:
+    'A recorded Jira dependency relationship; it still needs engineering review.',
+};
 
 /**
  * Accessible status and relationship classification badge.
  * Always conveys meaning via icon + text label + colour (never colour alone).
  */
-export function StatusBadge({ status, prefix }: StatusBadgeProps) {
-  const meta = STATUS_META[status];
+export function StatusBadge({ status, prefix, mode }: StatusBadgeProps) {
+  const meta =
+    mode === 'LIVE' && status === 'CONFIRMED'
+      ? LIVE_CONFIRMED_META
+      : STATUS_META[status];
   return (
     <span
       className={`ps-badge ${meta.toneClass}`}
