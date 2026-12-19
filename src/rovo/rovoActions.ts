@@ -210,15 +210,24 @@ function enforceRovoPayloadSize<T>(data: T): T {
   return data;
 }
 
+function extractTrustedAccountId(context?: Record<string, unknown>): string | undefined {
+  if (!context || typeof context !== 'object') return undefined;
+  const raw = context.accountId;
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
 export function createRovoActionHandlers(rovoService: RovoIntegrationService) {
   const getAssessment = async (
     payload: unknown,
-    _context?: Record<string, unknown>
+    context?: Record<string, unknown>
   ) => {
     try {
       const changeId = extractChangeId(payload);
+      const trustedAccountId = extractTrustedAccountId(context);
       const result = enforceRovoPayloadSize(
-        await rovoService.getAssessmentContext(changeId)
+        await rovoService.getAssessmentContext(changeId, trustedAccountId)
       );
       return okResponse(result);
     } catch (err) {
@@ -228,14 +237,15 @@ export function createRovoActionHandlers(rovoService: RovoIntegrationService) {
 
   const getEvidence = async (
     payload: unknown,
-    _context?: Record<string, unknown>
+    context?: Record<string, unknown>
   ) => {
     try {
       const { obj } = resolveActionInputs(payload);
       const changeId = extractChangeId(obj);
       const evidenceId = extractOptionalEvidenceId(obj);
+      const trustedAccountId = extractTrustedAccountId(context);
       const result = enforceRovoPayloadSize(
-        await rovoService.getEvidenceContext(changeId, evidenceId)
+        await rovoService.getEvidenceContext(changeId, evidenceId, trustedAccountId)
       );
       return okResponse(result);
     } catch (err) {
@@ -245,12 +255,13 @@ export function createRovoActionHandlers(rovoService: RovoIntegrationService) {
 
   const getRemediation = async (
     payload: unknown,
-    _context?: Record<string, unknown>
+    context?: Record<string, unknown>
   ) => {
     try {
       const changeId = extractChangeId(payload);
+      const trustedAccountId = extractTrustedAccountId(context);
       const result = enforceRovoPayloadSize(
-        await rovoService.getRemediationContext(changeId)
+        await rovoService.getRemediationContext(changeId, trustedAccountId)
       );
       return okResponse(result);
     } catch (err) {

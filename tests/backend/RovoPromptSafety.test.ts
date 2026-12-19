@@ -76,9 +76,10 @@ describe('DEF-08 (B6): Rovo indirect prompt-injection sanitization', () => {
     await container.assessmentService.analyzeChange(change.id, 'acct-inj');
 
     const handlers = createRovoActionHandlers(container.rovoService);
-    const res = (await handlers.getAssessment({
-      changeId: change.id,
-    })) as ApiResponse<RovoContextInvestigation>;
+    const res = (await handlers.getAssessment(
+      { changeId: change.id },
+      { accountId: 'acct-inj' }
+    )) as ApiResponse<RovoContextInvestigation>;
 
     expect(res.ok).toBe(true);
     const data = res.data!;

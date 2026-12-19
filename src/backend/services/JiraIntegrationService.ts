@@ -69,6 +69,10 @@ export interface JiraClient {
     projectKey: string,
     options?: { maxIssues?: number; deadlineMs?: number; nowFn?: () => number }
   ): Promise<JiraProjectIssuesFetchResult>;
+  filterVisibleIssueKeys?(
+    issueKeys: string[],
+    options?: { deadlineMs?: number; nowFn?: () => number }
+  ): Promise<Set<string>>;
   listIssueLinkTypes?(): Promise<JiraIssueLinkTypeSummary[]>;
   createIssueLink?(input: {
     typeName: string;
@@ -1448,5 +1452,77 @@ export class JiraIntegrationService implements JiraClient {
       warnings: [...new Set(warnings)],
       pagesFetched,
     };
+  }
+
+  /**
+   * Re-verifies issue-level visibility for the calling user (api.asUser()) using
+   * capped chunked JQL `key in (...)` queries. Fails closed on 400/401/403/404 or
+   * budget exhaustion by omitting unchecked keys so restricted issues never leak.
+   */
+  public async filterVisibleIssueKeys(
+    issueKeys: string[],
+    options?: { deadlineMs?: number; nowFn?: () => number }
+  ): Promise<Set<string>> {
+    const ISSUE_KEY_REGEX = /^[A-Z][A-Z0-9_]{0,19}-\d{1,10}$/;
+    const uniqueKeys = [
+      ...new Set(
+        issueKeys
+          .map((k) => (typeof k === 'string' ? k.trim().toUpperCase() : ''))
+          .filter((k) => ISSUE_KEY_REGEX.test(k))
+      ),
+    ];
+    const visible = new Set<string>();
+    if (uniqueKeys.length === 0) return visible;
+
+    const nowFn = options?.nowFn ?? (() => Date.now());
+    const deadlineMs = options?.deadlineMs;
+    const chunkSize = 100;
+
+    for (let i = 0; i < uniqueKeys.length; i += chunkSize) {
+      if (deadlineMs !== undefined && nowFn() >= deadlineMs) {
+        break;
+      }
+      const chunk = uniqueKeys.slice(i, i + chunkSize);
+      const jqlList = chunk.map((k) => `"${escapeJqlString(k)}"`).join(', ');
+      const response = await this.requestWithRetry(
+        route`/rest/api/3/search/jql`,
+        {
+          method: 'POST',
+          headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            jql: `key in (${jqlList})`,
+            maxResults: chunk.length,
+            fields: ['summary'],
+          }),
+        },
+        'verifying Jira issue visibility'
+      );
+
+      if (!response.ok) {
+        // Fail closed for this chunk: do not mark any key visible if Jira rejects the check.
+        continue;
+      }
+
+      let parsed: unknown;
+      try {
+        parsed = await response.json();
+      } catch {
+        continue;
+      }
+
+      const items = (parsed as { issues?: unknown })?.issues;
+      if (!Array.isArray(items)) continue;
+      for (const item of items) {
+        const key = (item as { key?: unknown })?.key;
+        if (typeof key === 'string' && ISSUE_KEY_REGEX.test(key.trim().toUpperCase())) {
+          visible.add(key.trim().toUpperCase());
+        }
+      }
+    }
+
+    return visible;
   }
 }

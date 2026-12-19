@@ -514,7 +514,7 @@ describe('Rovo Read-Only Integration & Privacy', () => {
     const unified = createRovoActionHandler(container.rovoService);
     const ctxRes = (await unified(
       { changeId: liveChange.id },
-      { actionKey: 'get-assessment-context' }
+      { actionKey: 'get-assessment-context', accountId: 'acct-tester' }
     )) as ApiResponse<RovoContextInvestigation>;
     expect(ctxRes.ok).toBe(true);
     expect(ctxRes.data?.mode).toBe('LIVE');
@@ -527,7 +527,7 @@ describe('Rovo Read-Only Integration & Privacy', () => {
 
     const evRes = (await unified(
       { changeId: liveChange.id, evidenceId: 'EV-JIRA-CHAS-2' },
-      { actionKey: 'get-evidence-details' }
+      { actionKey: 'get-evidence-details', accountId: 'acct-tester' }
     )) as ApiResponse<RovoEvidenceActionResponse>;
     expect(evRes.ok).toBe(true);
     expect(evRes.data?.evidence[0].url).toBe(
@@ -536,7 +536,7 @@ describe('Rovo Read-Only Integration & Privacy', () => {
 
     const remRes = (await unified(
       { changeId: liveChange.id },
-      { actionKey: 'get-remediation-summary' }
+      { actionKey: 'get-remediation-summary', accountId: 'acct-tester' }
     )) as ApiResponse<RovoRemediationActionResponse>;
     expect(remRes.ok).toBe(true);
     expect(remRes.data?.remediationSummary).toBeNull();
@@ -780,7 +780,7 @@ describe('Rovo Read-Only Integration & Privacy', () => {
 
     const ctxRes = (await unified(
       { inputs: { changeId: liveChange.id } },
-      { actionKey: 'get-assessment-context' }
+      { actionKey: 'get-assessment-context', accountId: 'acct-tester' }
     )) as ApiResponse<RovoContextInvestigation>;
     expect(ctxRes.ok).toBe(true);
     const ctxData = ctxRes.data!;
@@ -802,7 +802,7 @@ describe('Rovo Read-Only Integration & Privacy', () => {
 
     const evRes = (await unified(
       { inputs: { changeId: liveChange.id } },
-      { actionKey: 'get-evidence-details' }
+      { actionKey: 'get-evidence-details', accountId: 'acct-tester' }
     )) as ApiResponse<RovoEvidenceActionResponse>;
     expect(evRes.ok).toBe(true);
     expect(evRes.data?.mode).toBe('LIVE');
@@ -815,7 +815,7 @@ describe('Rovo Read-Only Integration & Privacy', () => {
 
     const remRes = (await unified(
       { inputs: { changeId: liveChange.id } },
-      { actionKey: 'get-remediation-summary' }
+      { actionKey: 'get-remediation-summary', accountId: 'acct-tester' }
     )) as ApiResponse<RovoRemediationActionResponse>;
     expect(remRes.ok).toBe(true);
     expect(remRes.data?.mode).toBe('LIVE');
@@ -1046,6 +1046,7 @@ describe('Rovo Read-Only Integration & Privacy', () => {
     for (const q of queries) {
       const ctxRes = (await liveUnified(q.input, {
         actionKey: 'get-assessment-context',
+        accountId: 'acct-tester',
       })) as ApiResponse<RovoContextInvestigation>;
       expect(ctxRes.ok, `Context failed for ${q.label}`).toBe(true);
       expect(ctxRes.data?.changeId).toBe(liveChange.id);
@@ -1054,6 +1055,7 @@ describe('Rovo Read-Only Integration & Privacy', () => {
 
       const evRes = (await liveUnified(q.input, {
         actionKey: 'get-evidence-details',
+        accountId: 'acct-tester',
       })) as ApiResponse<RovoEvidenceActionResponse>;
       expect(evRes.ok, `Evidence failed for ${q.label}`).toBe(true);
       expect(evRes.data?.changeId).toBe(liveChange.id);
@@ -1061,6 +1063,7 @@ describe('Rovo Read-Only Integration & Privacy', () => {
 
       const remRes = (await liveUnified(q.input, {
         actionKey: 'get-remediation-summary',
+        accountId: 'acct-tester',
       })) as ApiResponse<RovoRemediationActionResponse>;
       expect(remRes.ok, `Remediation failed for ${q.label}`).toBe(true);
       expect(remRes.data?.changeId).toBe(liveChange.id);

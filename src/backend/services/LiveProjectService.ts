@@ -11,7 +11,16 @@ import type {
   ScanLiveProjectRequest,
   ScanLiveProjectResponse,
 } from '../../shared/api';
-import type { DependencyDataset, ImpactNode } from '../../shared/types';
+import type {
+  Assessment,
+  AssessmentSummaryCounts,
+  DependencyDataset,
+  Evidence,
+  ImpactFinding,
+  ImpactNode,
+  ImpactNodeType,
+} from '../../shared/types';
+import { buildImpactSummaryReport } from '../../shared/impactSummary';
 import {
   DependencyDatasetValidator,
 } from '../../engine/DependencyDatasetValidator';
@@ -386,6 +395,163 @@ export class LiveProjectService {
       dataset: focusedDataset,
       rootComponent,
       warnings: scan.response.warnings,
+    };
+  }
+
+  private extractIssueKeysFromFinding(finding: ImpactFinding): string[] {
+    const ISSUE_KEY_REGEX = /^[A-Z][A-Z0-9_]{0,19}-\d{1,10}$/;
+    const keys = new Set<string>();
+    const metaKey = finding.node.metadata?.jiraKey;
+    if (typeof metaKey === 'string' && ISSUE_KEY_REGEX.test(metaKey.trim().toUpperCase())) {
+      keys.add(metaKey.trim().toUpperCase());
+    }
+    if (ISSUE_KEY_REGEX.test(finding.node.code.trim().toUpperCase())) {
+      keys.add(finding.node.code.trim().toUpperCase());
+    }
+    return [...keys];
+  }
+
+  private extractIssueKeysFromEvidence(ev: Evidence): string[] {
+    const ISSUE_KEY_REGEX = /^[A-Z][A-Z0-9_]{0,19}-\d{1,10}$/;
+    const keys = new Set<string>();
+    const src = ev.sourceReference?.trim().toUpperCase() ?? '';
+    if (ISSUE_KEY_REGEX.test(src)) {
+      keys.add(src);
+    }
+    if (typeof ev.url === 'string') {
+      const match = ev.url.match(/\/browse\/([A-Z][A-Z0-9_]{0,19}-\d{1,10})(?:[/?#]|$)/i);
+      if (match?.[1]) {
+        keys.add(match[1].toUpperCase());
+      }
+    }
+    return [...keys];
+  }
+
+  /**
+   * Re-verifies issue-level visibility for LIVE records via JiraClient.filterVisibleIssueKeys.
+   * Drops findings and evidence tied to invisible issues, recomputes counts/summary so
+   * nothing leaks through counts/titles/links, and adds a hidden-items warning note.
+   */
+  public async redactAssessmentForCaller(assessment: Assessment): Promise<Assessment> {
+    if (assessment.mode !== 'LIVE' || !this.jiraClient.filterVisibleIssueKeys) {
+      return assessment;
+    }
+
+    const keysToCheck = new Set<string>();
+    for (const f of assessment.findings) {
+      for (const k of this.extractIssueKeysFromFinding(f)) keysToCheck.add(k);
+    }
+    for (const ev of assessment.evidence) {
+      for (const k of this.extractIssueKeysFromEvidence(ev)) keysToCheck.add(k);
+    }
+    if (keysToCheck.size === 0) return assessment;
+
+    const visibleKeys = await this.jiraClient.filterVisibleIssueKeys([...keysToCheck], {
+      deadlineMs: this.nowFn() + this.timeBudgetMs,
+      nowFn: this.nowFn,
+    });
+
+    const visibleFindings = assessment.findings.filter((f) => {
+      const keys = this.extractIssueKeysFromFinding(f);
+      return keys.every((k) => visibleKeys.has(k));
+    });
+    const visibleEvidence = assessment.evidence.filter((ev) => {
+      const keys = this.extractIssueKeysFromEvidence(ev);
+      return keys.every((k) => visibleKeys.has(k));
+    });
+
+    const droppedFindings = assessment.findings.length - visibleFindings.length;
+    const droppedEvidence = assessment.evidence.length - visibleEvidence.length;
+    if (droppedFindings === 0 && droppedEvidence === 0) {
+      return assessment;
+    }
+
+    const visibleEvidenceIdSet = new Set(visibleEvidence.map((ev) => ev.id));
+    const cleanedFindings = visibleFindings.map((f) => {
+      const filteredEvIds = f.evidenceIds.filter((id) => visibleEvidenceIdSet.has(id));
+      return filteredEvIds.length === f.evidenceIds.length
+        ? f
+        : { ...f, evidenceIds: filteredEvIds };
+    });
+
+    const byNodeType: Record<ImpactNodeType, number> = {
+      COMPONENT: 0,
+      VEHICLE_VARIANT: 0,
+      SPECIFICATION: 0,
+      VALIDATION_PROCEDURE: 0,
+      QUALITY_INVESTIGATION: 0,
+    };
+    const byClassification = { CONFIRMED: 0, POTENTIAL: 0, UNKNOWN: 0 };
+    for (const f of cleanedFindings) {
+      byNodeType[f.node.type] += 1;
+      byClassification[f.classification] += 1;
+    }
+    const byEvidenceStatus = { CURRENT: 0, OUTDATED: 0, MISSING: 0, CONFLICTING: 0 };
+    for (const ev of visibleEvidence) {
+      byEvidenceStatus[ev.status] += 1;
+    }
+    const summaryCounts: AssessmentSummaryCounts = {
+      totalFindings: cleanedFindings.length,
+      byNodeType,
+      byClassification,
+      byEvidenceStatus,
+      evidenceGapCount:
+        byEvidenceStatus.OUTDATED +
+        byEvidenceStatus.MISSING +
+        byEvidenceStatus.CONFLICTING,
+    };
+    const hiddenNote =
+      'Some items were hidden because you lack permission to view the linked Jira issue(s).';
+    const warnings = assessment.warnings.includes(hiddenNote)
+      ? assessment.warnings
+      : [...assessment.warnings, hiddenNote];
+
+    const impactSummary = buildImpactSummaryReport({
+      findings: cleanedFindings,
+      evidence: visibleEvidence,
+      summaryCounts,
+      mode: 'LIVE',
+      ...(assessment.projectKey ? { projectKey: assessment.projectKey } : {}),
+    });
+
+    return {
+      ...assessment,
+      findings: cleanedFindings,
+      evidence: visibleEvidence,
+      summaryCounts,
+      impactSummary,
+      warnings,
+    };
+  }
+
+  public async redactEvidenceForCaller(
+    evidence: Evidence[]
+  ): Promise<{ evidence: Evidence[]; hiddenCount: number; warnings: string[] }> {
+    if (!this.jiraClient.filterVisibleIssueKeys || evidence.length === 0) {
+      return { evidence, hiddenCount: 0, warnings: [] };
+    }
+    const keysToCheck = new Set<string>();
+    for (const ev of evidence) {
+      for (const k of this.extractIssueKeysFromEvidence(ev)) keysToCheck.add(k);
+    }
+    if (keysToCheck.size === 0) {
+      return { evidence, hiddenCount: 0, warnings: [] };
+    }
+    const visibleKeys = await this.jiraClient.filterVisibleIssueKeys([...keysToCheck], {
+      deadlineMs: this.nowFn() + this.timeBudgetMs,
+      nowFn: this.nowFn,
+    });
+    const visible = evidence.filter((ev) =>
+      this.extractIssueKeysFromEvidence(ev).every((k) => visibleKeys.has(k))
+    );
+    const hiddenCount = evidence.length - visible.length;
+    return {
+      evidence: visible,
+      hiddenCount,
+      warnings:
+        hiddenCount > 0
+          ? ['Some items were hidden because you lack permission to view the linked Jira issue(s).']
+          : [],
     };
   }
 }

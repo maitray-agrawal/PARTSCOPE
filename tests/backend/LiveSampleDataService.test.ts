@@ -527,10 +527,10 @@ describe('LiveSampleDataService & Sample Jira Seeder (Mocked)', () => {
     expect(assessment.summaryCounts.totalFindings).toBeGreaterThanOrEqual(8);
     expect(assessment.summaryCounts.evidenceGapCount).toBeGreaterThanOrEqual(1);
 
-    const rovoCtxRes = await rovoHandlers.getAssessment({
-      changeId: change.id,
-      context,
-    });
+    const rovoCtxRes = await rovoHandlers.getAssessment(
+      { changeId: change.id },
+      context
+    );
     expect(rovoCtxRes.ok).toBe(true);
     const rovoCtx = rovoCtxRes.data as RovoContextInvestigation;
     expect(rovoCtx.mode).toBe('LIVE');
@@ -539,10 +539,10 @@ describe('LiveSampleDataService & Sample Jira Seeder (Mocked)', () => {
     expect(rovoCtx.summary).toContain('9 affected downstream');
     expect(rovoCtx.evidenceGaps.some((g) => g.status === 'MISSING')).toBe(true);
 
-    const rovoEvRes = await rovoHandlers.getEvidence({
-      changeId: change.id,
-      context,
-    });
+    const rovoEvRes = await rovoHandlers.getEvidence(
+      { changeId: change.id },
+      context
+    );
     expect(rovoEvRes.ok).toBe(true);
     const rovoEv = rovoEvRes.data as RovoEvidenceActionResponse;
     expect(rovoEv.gapSummary.missing).toBeGreaterThanOrEqual(1);

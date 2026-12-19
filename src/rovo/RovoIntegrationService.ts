@@ -250,37 +250,58 @@ export class RovoIntegrationService {
     private readonly liveProjectService?: LiveProjectService
   ) {}
 
-  private async verifyLiveProjectAccess(assessment: Assessment): Promise<void> {
-    if (
-      assessment.mode !== 'LIVE' ||
-      !assessment.projectKey ||
-      !this.liveProjectService
-    ) {
+  private createNoAccessOrNotFoundError(
+    query: string,
+    availableAnalyzedIds: string[] = []
+  ): PartscopeError {
+    return new PartscopeError(
+      'NOT_FOUND',
+      availableAnalyzedIds.length > 0
+        ? `No analysis yet for "${query}" — open PARTSCOPE and scan a Jira project or run the DEMO analysis first. Available analyzed changes: ${availableAnalyzedIds.join(', ')}.`
+        : 'No analysis yet — open PARTSCOPE and run the DEMO analysis or scan a Jira project first. Try "EC-P204-P204B" or "P-204" for the built-in DEMO example.',
+      {
+        status: 'NO_ANALYSIS_YET',
+        requestedChangeId: query || 'LATEST',
+        availableChangeIds: availableAnalyzedIds,
+      }
+    );
+  }
+
+  private async verifyLiveProjectAccess(
+    assessment: Assessment,
+    trustedAccountId?: string
+  ): Promise<void> {
+    if (assessment.mode !== 'LIVE') {
       return;
+    }
+    const callerId = typeof trustedAccountId === 'string' ? trustedAccountId.trim() : '';
+    if (!callerId || !assessment.projectKey || !this.liveProjectService) {
+      // Fail closed and return the same shape as NOT_FOUND so existence is not revealed.
+      throw this.createNoAccessOrNotFoundError(assessment.changeId);
     }
     try {
       await this.liveProjectService.verifyProjectAccess(assessment.projectKey);
-    } catch (err) {
-      if (err instanceof PartscopeError) {
-        throw err;
-      }
-      throw new PartscopeError(
-        'PERMISSION_DENIED',
-        `Access denied to Jira project "${assessment.projectKey}". Verify Browse Projects permission.`
-      );
+    } catch {
+      throw this.createNoAccessOrNotFoundError(assessment.changeId);
     }
   }
 
-  private async canAccessAssessment(assessment: Assessment): Promise<boolean> {
+  private async canAccessAssessment(
+    assessment: Assessment,
+    trustedAccountId?: string
+  ): Promise<boolean> {
     try {
-      await this.verifyLiveProjectAccess(assessment);
+      await this.verifyLiveProjectAccess(assessment, trustedAccountId);
       return true;
     } catch {
       return false;
     }
   }
 
-  private async resolveAnalyzedAssessment(queryRaw: string): Promise<{
+  private async resolveAnalyzedAssessment(
+    queryRaw: string,
+    trustedAccountId?: string
+  ): Promise<{
     assessment: Assessment;
     computedOnDemand: boolean;
     resolutionNotes?: string[];
@@ -296,7 +317,7 @@ export class RovoIntegrationService {
     if (!isLatestRequest) {
       const direct = await this.assessmentService.findAssessmentOptional(query);
       if (direct) {
-        await this.verifyLiveProjectAccess(direct);
+        await this.verifyLiveProjectAccess(direct, trustedAccountId);
         return { assessment: direct, computedOnDemand: false };
       }
     }
@@ -333,7 +354,7 @@ export class RovoIntegrationService {
       );
       const accessibleResolved = [];
       for (const item of allResolved) {
-        if (item.assessment && (await this.canAccessAssessment(item.assessment))) {
+        if (item.assessment && (await this.canAccessAssessment(item.assessment, trustedAccountId))) {
           accessibleResolved.push(item);
         }
       }
@@ -351,15 +372,7 @@ export class RovoIntegrationService {
             : {}),
         };
       }
-      throw new PartscopeError(
-        'NOT_FOUND',
-        'No analysis yet — open PARTSCOPE and run the DEMO analysis or scan a Jira project first, or ask about "EC-P204-P204B" / "P-204" for the built-in DEMO example.',
-        {
-          status: 'NO_ANALYSIS_YET',
-          requestedChangeId: query || 'LATEST',
-          availableChangeIds: [],
-        }
-      );
+      throw this.createNoAccessOrNotFoundError(query || 'LATEST', []);
     }
 
     // Tier 1: Compact normalized ID match (e.g. EC-P204-P204B <-> EC-P-204-P-204B)
@@ -369,18 +382,26 @@ export class RovoIntegrationService {
     if (idAliasCandidates.length > 0) {
       const resolved = await findMatchedWithAssessments(idAliasCandidates);
       const analyzed = resolved.filter((r) => Boolean(r.assessment));
-      if (analyzed.length === 1 && analyzed[0].assessment) {
-        await this.verifyLiveProjectAccess(analyzed[0].assessment);
-        return { assessment: analyzed[0].assessment, computedOnDemand: false };
+      const accessible = [];
+      for (const item of analyzed) {
+        if (item.assessment && (await this.canAccessAssessment(item.assessment, trustedAccountId))) {
+          accessible.push(item);
+        }
       }
-      if (analyzed.length > 1) {
+      if (accessible.length === 1 && accessible[0].assessment) {
+        return { assessment: accessible[0].assessment, computedOnDemand: false };
+      }
+      if (accessible.length > 1) {
         throw new PartscopeError(
           'CONFLICT',
-          `Identifier "${query}" matched multiple analyzed engineering changes (${analyzed
+          `Identifier "${query}" matched multiple analyzed engineering changes (${accessible
             .map((a) => a.change.id)
             .join(', ')}). Specify the exact Change ID.`,
-          { matchingChangeIds: analyzed.map((a) => a.change.id) }
+          { matchingChangeIds: accessible.map((a) => a.change.id) }
         );
+      }
+      if (analyzed.length > 0) {
+        throw this.createNoAccessOrNotFoundError(query);
       }
     }
 
@@ -403,18 +424,26 @@ export class RovoIntegrationService {
     if (refOrPartCandidates.length > 0) {
       const resolved = await findMatchedWithAssessments(refOrPartCandidates);
       const analyzed = resolved.filter((r) => Boolean(r.assessment));
-      if (analyzed.length === 1 && analyzed[0].assessment) {
-        await this.verifyLiveProjectAccess(analyzed[0].assessment);
-        return { assessment: analyzed[0].assessment, computedOnDemand: false };
+      const accessible = [];
+      for (const item of analyzed) {
+        if (item.assessment && (await this.canAccessAssessment(item.assessment, trustedAccountId))) {
+          accessible.push(item);
+        }
       }
-      if (analyzed.length > 1) {
+      if (accessible.length === 1 && accessible[0].assessment) {
+        return { assessment: accessible[0].assessment, computedOnDemand: false };
+      }
+      if (accessible.length > 1) {
         throw new PartscopeError(
           'CONFLICT',
-          `Reference "${query}" is ambiguous across ${analyzed.length} analyzed changes (${analyzed
+          `Reference "${query}" is ambiguous across ${accessible.length} analyzed changes (${accessible
             .map((a) => a.change.id)
             .join(', ')}). Specify the exact Change ID.`,
-          { matchingChangeIds: analyzed.map((a) => a.change.id) }
+          { matchingChangeIds: accessible.map((a) => a.change.id) }
         );
+      }
+      if (analyzed.length > 0) {
+        throw this.createNoAccessOrNotFoundError(query);
       }
     }
 
@@ -428,20 +457,28 @@ export class RovoIntegrationService {
           Boolean(r.assessment)
         )
       );
-      if (projectAnalyzed.length >= 1 && projectAnalyzed[0].assessment) {
-        await this.verifyLiveProjectAccess(projectAnalyzed[0].assessment);
-        const others = projectAnalyzed.slice(1, 5).map((r) => r.change.id);
+      const accessible = [];
+      for (const item of projectAnalyzed) {
+        if (item.assessment && (await this.canAccessAssessment(item.assessment, trustedAccountId))) {
+          accessible.push(item);
+        }
+      }
+      if (accessible.length >= 1 && accessible[0].assessment) {
+        const others = accessible.slice(1, 5).map((r) => r.change.id);
         return {
-          assessment: projectAnalyzed[0].assessment,
+          assessment: accessible[0].assessment,
           computedOnDemand: false,
           ...(others.length > 0
             ? {
                 resolutionNotes: [
-                  `Project "${upperQuery}" has ${projectAnalyzed.length} analyzed change(s); showing most recent "${projectAnalyzed[0].change.id}". Other IDs: ${others.join(', ')}.`,
+                  `Project "${upperQuery}" has ${accessible.length} analyzed change(s); showing most recent "${accessible[0].change.id}". Other IDs: ${others.join(', ')}.`,
                 ],
               }
             : {}),
         };
+      }
+      if (projectAnalyzed.length > 0) {
+        throw this.createNoAccessOrNotFoundError(query);
       }
     }
 
@@ -466,14 +503,10 @@ export class RovoIntegrationService {
           String(f.node.metadata?.jiraKey ?? '').toUpperCase() === upperQuery
       );
     });
-    if (findingMatches.length === 1 && findingMatches[0].assessment) {
-      await this.verifyLiveProjectAccess(findingMatches[0].assessment);
-      return { assessment: findingMatches[0].assessment, computedOnDemand: false };
-    }
-    if (findingMatches.length > 1) {
+    if (findingMatches.length > 0) {
       const accessibleMatches = [];
       for (const m of findingMatches) {
-        if (m.assessment && (await this.canAccessAssessment(m.assessment))) {
+        if (m.assessment && (await this.canAccessAssessment(m.assessment, trustedAccountId))) {
           accessibleMatches.push(m);
         }
       }
@@ -489,6 +522,7 @@ export class RovoIntegrationService {
           { matchingChangeIds: accessibleMatches.map((m) => m.change.id) }
         );
       }
+      throw this.createNoAccessOrNotFoundError(query);
     }
 
     // Tier 3 (Cold-Start DEMO): If no saved assessment exists and request matches bundled
@@ -505,36 +539,30 @@ export class RovoIntegrationService {
 
     const accessibleIds: string[] = [];
     for (const p of allAnalyzed) {
-      if (p.assessment && (await this.canAccessAssessment(p.assessment))) {
+      if (p.assessment && (await this.canAccessAssessment(p.assessment, trustedAccountId))) {
         accessibleIds.push(p.change.id);
       }
       if (accessibleIds.length >= 10) break;
     }
-    const availableAnalyzedIds = accessibleIds;
 
-    throw new PartscopeError(
-      'NOT_FOUND',
-      availableAnalyzedIds.length > 0
-        ? `No analysis yet for "${query}" — open PARTSCOPE and scan a Jira project or run the DEMO analysis first. Available analyzed changes: ${availableAnalyzedIds.join(', ')}.`
-        : 'No analysis yet — open PARTSCOPE and run the DEMO analysis or scan a Jira project first.',
-      {
-        status: 'NO_ANALYSIS_YET',
-        requestedChangeId: query,
-        availableChangeIds: availableAnalyzedIds,
-      }
-    );
+    throw this.createNoAccessOrNotFoundError(query, accessibleIds);
   }
 
   public async getAssessmentContext(
-    changeId: string
+    changeId: string,
+    trustedAccountId?: string
   ): Promise<RovoContextInvestigation> {
-    const resolved = await this.resolveAnalyzedAssessment(changeId);
+    const resolved = await this.resolveAnalyzedAssessment(changeId, trustedAccountId);
+    const assessment =
+      resolved.assessment.mode === 'LIVE' && this.liveProjectService
+        ? await this.liveProjectService.redactAssessmentForCaller(resolved.assessment)
+        : resolved.assessment;
     const proposal = resolved.computedOnDemand
       ? undefined
-      : await this.remediationService.getLatestProposal(resolved.assessment.changeId);
+      : await this.remediationService.getLatestProposal(assessment.changeId);
 
     return this.buildInvestigation(
-      resolved.assessment,
+      assessment,
       proposal,
       resolved.computedOnDemand,
       resolved.resolutionNotes
@@ -543,10 +571,14 @@ export class RovoIntegrationService {
 
   public async getEvidenceContext(
     changeId: string,
-    evidenceId?: string
+    evidenceId?: string,
+    trustedAccountId?: string
   ): Promise<RovoEvidenceActionResponse> {
-    const resolved = await this.resolveAnalyzedAssessment(changeId);
-    const resolvedAssessment = resolved.assessment;
+    const resolved = await this.resolveAnalyzedAssessment(changeId, trustedAccountId);
+    const resolvedAssessment =
+      resolved.assessment.mode === 'LIVE' && this.liveProjectService
+        ? await this.liveProjectService.redactAssessmentForCaller(resolved.assessment)
+        : resolved.assessment;
     const mode: AnalysisDataMode = resolvedAssessment.mode ?? 'DEMO';
     const matchingEvidence = evidenceId
       ? resolvedAssessment.evidence.filter((ev) => ev.id === evidenceId)
@@ -554,6 +586,11 @@ export class RovoIntegrationService {
     const gapSummary = this.assessmentService.summarizeEvidenceRecords(matchingEvidence);
 
     const warnings: string[] = [...(resolved.resolutionNotes ?? [])];
+    for (const w of resolvedAssessment.warnings) {
+      if (w.includes('hidden because you lack permission') && !warnings.includes(w)) {
+        warnings.push(w);
+      }
+    }
     if (resolved.computedOnDemand) {
       warnings.push(
         'Computed on request from the bundled canonical DEMO dataset (not saved to workspace storage). Open PARTSCOPE in Jira to save an assessment or scan a live Jira project.'
@@ -586,7 +623,10 @@ export class RovoIntegrationService {
       const truncationNotice = isTruncated
         ? `Showing top ${bounded.length} of ${totalAvailableCount} evidence records ordered by gap severity (CONFLICTING > MISSING > OUTDATED > CURRENT) to remain safely within Forge payload limits.`
         : undefined;
-      const summary = `${originPrefix} Change ${resolvedAssessment.changeId}: ${matchingEvidence.length} matching evidence record(s) (${gapSummary.conflicting} CONFLICTING, ${gapSummary.missing} MISSING, ${gapSummary.outdated} OUTDATED, ${gapSummary.current} CURRENT).`;
+      const hiddenNote =
+        'Some items were hidden because you lack permission to view the linked Jira issue(s).';
+      const hasHidden = resolvedAssessment.warnings.includes(hiddenNote);
+      const summary = `${originPrefix} Change ${resolvedAssessment.changeId}: ${matchingEvidence.length} matching evidence record(s) (${gapSummary.conflicting} CONFLICTING, ${gapSummary.missing} MISSING, ${gapSummary.outdated} OUTDATED, ${gapSummary.current} CURRENT).${hasHidden ? ` ${hiddenNote}` : ''}`;
 
       return {
         summary,
@@ -617,10 +657,14 @@ export class RovoIntegrationService {
   }
 
   public async getRemediationContext(
-    changeId: string
+    changeId: string,
+    trustedAccountId?: string
   ): Promise<RovoRemediationActionResponse> {
-    const resolved = await this.resolveAnalyzedAssessment(changeId);
-    const resolvedAssessment = resolved.assessment;
+    const resolved = await this.resolveAnalyzedAssessment(changeId, trustedAccountId);
+    const resolvedAssessment =
+      resolved.assessment.mode === 'LIVE' && this.liveProjectService
+        ? await this.liveProjectService.redactAssessmentForCaller(resolved.assessment)
+        : resolved.assessment;
     const mode: AnalysisDataMode = resolvedAssessment.mode ?? 'DEMO';
     const proposal = resolved.computedOnDemand
       ? undefined
@@ -699,12 +743,17 @@ export class RovoIntegrationService {
     const originPrefix = computedOnDemand
       ? `${modeLabel} [computed on request, not saved]`
       : modeLabel;
+    const hiddenNote =
+      'Some items were hidden because you lack permission to view the linked Jira issue(s).';
+    const hasHidden =
+      assessment.warnings.includes(hiddenNote) ||
+      resolutionNotes.some((n) => n.includes('hidden because you lack permission'));
     const summary = [
       `${originPrefix} Change ${assessment.changeId}: ${assessment.summaryCounts.totalFindings} affected downstream record(s)`,
       `(${impactSummary.vehicleVariantsAffected} vehicle variant(s), ${impactSummary.componentsAffected} component(s),`,
       `${impactSummary.specificationsAndValidationAffected} spec/validation procedure(s), ${impactSummary.qualityInvestigationsAffected} quality investigation(s));`,
       `classifications: ${byClassification.CONFIRMED} CONFIRMED, ${byClassification.POTENTIAL} POTENTIAL, ${byClassification.UNKNOWN} UNKNOWN;`,
-      `${impactSummary.evidenceGapCount} evidence gap(s) detected requiring human review.`,
+      `${impactSummary.evidenceGapCount} evidence gap(s) detected requiring human review.${hasHidden ? ` ${hiddenNote}` : ''}`,
     ].join(' ');
 
     const buildBoundedResponse = (itemLimit: number): RovoContextInvestigation => {

@@ -585,6 +585,7 @@ describe('LiveProjectService & Resolver — Graph Traversal, Edge Cases, KVS Iso
     // Rovo investigation must surface LIVE findings & citations
     const rovoCtx = await handlers[RESOLVER_OPERATIONS.INVESTIGATE_WITH_ROVO]({
       payload: { changeId: regLive.data!.change.id },
+      context: { accountId: 'acct-tester' },
     });
     expect(rovoCtx.ok).toBe(true);
     expect(rovoCtx.data?.allFindings.some((f) => f.code === 'AUTO-2')).toBe(true);
@@ -923,7 +924,7 @@ describe('LiveProjectService & Resolver — Graph Traversal, Edge Cases, KVS Iso
       context: { accountId: 'acct-bob-unauthorized' },
     });
     expect(bobRovo.ok).toBe(false);
-    expect(bobRovo.error?.code).toBe('PERMISSION_DENIED');
+    expect(bobRovo.error?.code).toBe('NOT_FOUND');
 
     const bobPropose = await handlers[RESOLVER_OPERATIONS.PROPOSE_REMEDIATION]({
       payload: { changeId: secChangeId, targetProjectKey: 'KAN' },

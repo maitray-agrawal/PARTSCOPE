@@ -332,12 +332,16 @@ export function createPartscopeHandlers(container: PartscopeContainer) {
     ) => {
       try {
         const payload = requirePayloadObject(req);
-        const assessment = await container.assessmentService.getAssessment(
+        const rawAssessment = await container.assessmentService.getAssessment(
           payload.changeId as string
         );
-        if (assessment.mode === 'LIVE' && assessment.projectKey) {
-          await container.liveProjectService.verifyProjectAccess(assessment.projectKey);
+        if (rawAssessment.mode === 'LIVE' && rawAssessment.projectKey) {
+          await container.liveProjectService.verifyProjectAccess(rawAssessment.projectKey);
         }
+        const assessment =
+          rawAssessment.mode === 'LIVE'
+            ? await container.liveProjectService.redactAssessmentForCaller(rawAssessment)
+            : rawAssessment;
         return okResponse({ assessment });
       } catch (err) {
         return errorResponse(err);
@@ -350,11 +354,26 @@ export function createPartscopeHandlers(container: PartscopeContainer) {
       try {
         const payload = requirePayloadObject(req);
         await verifyChangeAccessIfLive(container, payload.changeId);
-        const evidence = await container.assessmentService.getEvidence(
+        const change = await container.changeService.getChange(payload.changeId as string);
+        const rawEvidence = await container.assessmentService.getEvidence(
           payload.changeId as string,
           payload.evidenceIds as string[] | undefined
         );
-        return okResponse(evidence);
+        if (change.mode === 'LIVE') {
+          const redacted = await container.liveProjectService.redactEvidenceForCaller(
+            rawEvidence.evidence
+          );
+          const gapSummary = container.assessmentService.summarizeEvidenceRecords(
+            redacted.evidence
+          );
+          return okResponse({
+            ...rawEvidence,
+            evidence: redacted.evidence,
+            gapSummary,
+            ...(redacted.warnings.length > 0 ? { warnings: redacted.warnings } : {}),
+          });
+        }
+        return okResponse(rawEvidence);
       } catch (err) {
         return errorResponse(err);
       }
@@ -434,7 +453,10 @@ export function createPartscopeHandlers(container: PartscopeContainer) {
             'Valid changeId is required.'
           );
         }
-        const investigation = await container.rovoService.getAssessmentContext(rawId);
+        const investigation = await container.rovoService.getAssessmentContext(
+          rawId,
+          getCallerAccountId(req) || undefined
+        );
         if (investigation.mode === 'LIVE' && investigation.projectKey) {
           await container.liveProjectService.verifyProjectAccess(
             investigation.projectKey
