@@ -499,11 +499,17 @@ export function describeApiError(error?: ApiError): {
   }
 }
 
+const SAFE_JIRA_HOST_PATTERN =
+  /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:atlassian\.net|jira\.com)$/i;
+
 export function isSafeJiraUrl(url: string | null | undefined): url is string {
   if (!url) return false;
   try {
     const parsed = new URL(url);
-    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+    return (
+      parsed.protocol === 'https:' &&
+      SAFE_JIRA_HOST_PATTERN.test(parsed.hostname)
+    );
   } catch {
     return false;
   }

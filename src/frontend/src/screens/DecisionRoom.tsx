@@ -1230,7 +1230,7 @@ export function DecisionRoom({
                               <a
                                 href={task.jiraIssueUrl}
                                 target="_blank"
-                                rel="noreferrer"
+                                rel="noopener noreferrer"
                                 className="ps-mono"
                               >
                                 {task.jiraIssueKey}
