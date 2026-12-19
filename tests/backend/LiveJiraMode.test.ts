@@ -931,7 +931,7 @@ describe('LiveProjectService & Resolver — Graph Traversal, Edge Cases, KVS Iso
       context: { accountId: 'acct-bob-unauthorized' },
     });
     expect(bobPropose.ok).toBe(false);
-    expect(bobPropose.error?.code).toBe('PERMISSION_DENIED');
+    expect(bobPropose.error?.code).toBe('NOT_FOUND');
 
     // LIST_CHANGES omits restricted SEC LIVE change while preserving accessible DEMO change.
     const bobList = await handlers[RESOLVER_OPERATIONS.LIST_CHANGES]({

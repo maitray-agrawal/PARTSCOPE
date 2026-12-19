@@ -194,7 +194,7 @@ function createLiveBackendHarness(options?: { failScanWith?: 'PERMISSION_DENIED'
     getEvidence: (payload) =>
       handlers[RESOLVER_OPERATIONS.GET_EVIDENCE]({ payload }),
     proposeRemediation: (payload) =>
-      handlers[RESOLVER_OPERATIONS.PROPOSE_REMEDIATION]({ payload }),
+      handlers[RESOLVER_OPERATIONS.PROPOSE_REMEDIATION]({ payload, context: ctx }),
     updateProposalProject: (payload) =>
       handlers[RESOLVER_OPERATIONS.UPDATE_PROPOSAL_PROJECT]({ payload, context: ctx }),
     recordRemediationDecision: (payload) =>

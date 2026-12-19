@@ -135,23 +135,97 @@ function getHostProjectKeyFromReq(req: unknown): string | null {
   return /^[A-Z][A-Z0-9_]{0,19}$/.test(upper) ? upper : null;
 }
 
-async function verifyChangeAccessIfLive(
+async function authorizeLiveChangeMutation(
   container: PartscopeContainer,
-  changeId: unknown
-): Promise<void> {
-  if (typeof changeId !== 'string' || !changeId.trim()) return;
+  changeId: unknown,
+  callerAccountId: string,
+  options?: {
+    targetTaskIds?: readonly string[];
+    checkProposalTasks?: boolean;
+  }
+): Promise<{
+  isLive: boolean;
+  changeRootIssueKey?: string;
+  visibilityMemo: Map<string, boolean>;
+}> {
+  const visibilityMemo = new Map<string, boolean>();
+  const trimmedId = typeof changeId === 'string' ? changeId.trim() : '';
+  const notFoundMsg = `Engineering change "${trimmedId}" was not found.`;
+  if (!trimmedId) {
+    return { isLive: false, visibilityMemo };
+  }
   let change;
   try {
-    change = await container.changeService.getChange(changeId.trim());
+    change = await container.changeService.getChange(trimmedId);
   } catch (err) {
     if (err instanceof PartscopeError && err.code === 'NOT_FOUND') {
-      return;
+      if (!callerAccountId) {
+        return { isLive: false, visibilityMemo };
+      }
+      throw new PartscopeError('NOT_FOUND', notFoundMsg);
     }
     throw err;
   }
-  if (change.mode === 'LIVE' && change.projectKey) {
-    await container.liveProjectService.verifyProjectAccess(change.projectKey);
+  if (change.mode !== 'LIVE') {
+    return { isLive: false, visibilityMemo };
   }
+
+  const authorized = await container.liveProjectService.isLiveChangeAuthorized(
+    change,
+    callerAccountId || undefined,
+    { visibilityMemo }
+  );
+  if (!authorized) {
+    throw new PartscopeError('NOT_FOUND', notFoundMsg);
+  }
+
+  if (options?.checkProposalTasks && container.liveProjectService.hasIssueVisibilityCheck()) {
+    const rawAssessment = await container.assessmentService.findAssessmentOptional(change.id);
+    const existingProposal = await container.remediationService.getLatestProposal(change.id);
+    if (rawAssessment && existingProposal) {
+      const targetIds = options.targetTaskIds;
+      const relevantTasks =
+        Array.isArray(targetIds) && targetIds.length > 0
+          ? existingProposal.tasks.filter((t) => targetIds.includes(t.id))
+          : existingProposal.tasks;
+      const scopedProposal = { ...existingProposal, tasks: relevantTasks };
+      const check = await container.liveProjectService.redactRemediationProposalForCaller(
+        scopedProposal,
+        rawAssessment,
+        undefined,
+        undefined,
+        change.rootIssueKey,
+        visibilityMemo
+      );
+      if (relevantTasks.length > 0 && check.hiddenTaskCount > 0) {
+        throw new PartscopeError('NOT_FOUND', notFoundMsg);
+      }
+    }
+  }
+
+  return { isLive: true, changeRootIssueKey: change.rootIssueKey, visibilityMemo };
+}
+
+async function redactLiveProposalResponse(
+  container: PartscopeContainer,
+  changeId: string,
+  proposal: Awaited<ReturnType<PartscopeContainer['remediationService']['proposeRemediation']>>,
+  fallbackRootIssueKey: string | undefined,
+  visibilityMemo: Map<string, boolean>
+) {
+  const rawAssessment = await container.assessmentService.getAssessment(changeId);
+  const redacted = await container.liveProjectService.redactRemediationProposalForCaller(
+    proposal,
+    rawAssessment,
+    undefined,
+    undefined,
+    fallbackRootIssueKey,
+    visibilityMemo
+  );
+  if (!redacted.proposal) {
+    throw new PartscopeError('NOT_FOUND', `Engineering change "${changeId}" was not found.`);
+  }
+  return redacted;
 }
 
 export function createPartscopeHandlers(container: PartscopeContainer) {
@@ -423,9 +497,49 @@ export function createPartscopeHandlers(container: PartscopeContainer) {
     ) => {
       try {
         const payload = requirePayloadObject(req) as unknown as ProposeRemediationRequest;
-        await verifyChangeAccessIfLive(container, payload?.changeId);
-        const proposal = await container.remediationService.proposeRemediation(payload);
-        return okResponse({ proposal });
+        const callerAccountId = getCallerAccountId(req);
+        const auth = await authorizeLiveChangeMutation(
+          container,
+          payload?.changeId,
+          callerAccountId
+        );
+        if (auth.isLive && container.liveProjectService.hasIssueVisibilityCheck()) {
+          const rawAsm = await container.assessmentService.findAssessmentOptional(
+            String(payload.changeId).trim()
+          );
+          if (rawAsm) {
+            const asmAuth = await container.liveProjectService.authorizeAndRedactAssessment(
+              rawAsm,
+              {
+                trustedAccountId: callerAccountId,
+                requireTrustedAccountId: true,
+                fallbackRootIssueKey: auth.changeRootIssueKey,
+                visibilityMemo: auth.visibilityMemo,
+              }
+            );
+            if (!asmAuth.authorized || asmAuth.hiddenCount > 0) {
+              throw new PartscopeError(
+                'NOT_FOUND',
+                `Engineering change "${String(payload.changeId).trim()}" was not found.`
+              );
+            }
+          }
+        }
+        const rawProposal = await container.remediationService.proposeRemediation(payload);
+        if (auth.isLive) {
+          const redacted = await redactLiveProposalResponse(
+            container,
+            rawProposal.changeId,
+            rawProposal,
+            auth.changeRootIssueKey,
+            auth.visibilityMemo
+          );
+          return okResponse({
+            proposal: redacted.proposal!,
+            ...(redacted.warnings.length > 0 ? { warnings: redacted.warnings } : {}),
+          });
+        }
+        return okResponse({ proposal: rawProposal });
       } catch (err) {
         return errorResponse(err);
       }
@@ -436,12 +550,31 @@ export function createPartscopeHandlers(container: PartscopeContainer) {
     ) => {
       try {
         const payload = requirePayloadObject(req) as unknown as UpdateProposalProjectRequest;
-        await verifyChangeAccessIfLive(container, payload?.changeId);
-        const proposal = await container.remediationService.updateProposalProjectKey(
-          payload,
-          getCallerAccountId(req)
+        const callerAccountId = getCallerAccountId(req);
+        const auth = await authorizeLiveChangeMutation(
+          container,
+          payload?.changeId,
+          callerAccountId,
+          { checkProposalTasks: true }
         );
-        return okResponse({ proposal });
+        const rawProposal = await container.remediationService.updateProposalProjectKey(
+          payload,
+          callerAccountId
+        );
+        if (auth.isLive) {
+          const redacted = await redactLiveProposalResponse(
+            container,
+            rawProposal.changeId,
+            rawProposal,
+            auth.changeRootIssueKey,
+            auth.visibilityMemo
+          );
+          return okResponse({
+            proposal: redacted.proposal!,
+            ...(redacted.warnings.length > 0 ? { warnings: redacted.warnings } : {}),
+          });
+        }
+        return okResponse({ proposal: rawProposal });
       } catch (err) {
         return errorResponse(err);
       }
@@ -452,12 +585,36 @@ export function createPartscopeHandlers(container: PartscopeContainer) {
     ) => {
       try {
         const payload = requirePayloadObject(req) as unknown as RecordRemediationDecisionRequest;
-        await verifyChangeAccessIfLive(container, payload?.changeId);
-        const proposal = await container.remediationService.recordDecision(
-          payload,
-          getCallerAccountId(req)
+        const callerAccountId = getCallerAccountId(req);
+        const auth = await authorizeLiveChangeMutation(
+          container,
+          payload?.changeId,
+          callerAccountId,
+          {
+            checkProposalTasks: true,
+            targetTaskIds: Array.isArray(payload?.approvedTaskIds)
+              ? payload.approvedTaskIds
+              : undefined,
+          }
         );
-        return okResponse({ proposal });
+        const rawProposal = await container.remediationService.recordDecision(
+          payload,
+          callerAccountId
+        );
+        if (auth.isLive) {
+          const redacted = await redactLiveProposalResponse(
+            container,
+            rawProposal.changeId,
+            rawProposal,
+            auth.changeRootIssueKey,
+            auth.visibilityMemo
+          );
+          return okResponse({
+            proposal: redacted.proposal!,
+            ...(redacted.warnings.length > 0 ? { warnings: redacted.warnings } : {}),
+          });
+        }
+        return okResponse({ proposal: rawProposal });
       } catch (err) {
         return errorResponse(err);
       }
@@ -468,11 +625,47 @@ export function createPartscopeHandlers(container: PartscopeContainer) {
     ) => {
       try {
         const payload = requirePayloadObject(req) as unknown as CreateRemediationRequest;
-        await verifyChangeAccessIfLive(container, payload?.changeId);
+        const callerAccountId = getCallerAccountId(req);
+        const auth = await authorizeLiveChangeMutation(
+          container,
+          payload?.changeId,
+          callerAccountId,
+          {
+            checkProposalTasks: true,
+            targetTaskIds: Array.isArray(payload?.taskIds)
+              ? payload.taskIds
+              : undefined,
+          }
+        );
         const result = await container.remediationService.createRemediation(
           payload,
-          getCallerAccountId(req)
+          callerAccountId
         );
+        if (auth.isLive) {
+          const redacted = await redactLiveProposalResponse(
+            container,
+            result.proposal.changeId,
+            result.proposal,
+            auth.changeRootIssueKey,
+            auth.visibilityMemo
+          );
+          const visibleTaskIds = new Set(redacted.proposal!.tasks.map((t) => t.id));
+          const visibleKeys = new Set(
+            redacted
+              .proposal!.tasks.map((t) => t.jiraIssueKey)
+              .filter((k): k is string => Boolean(k))
+          );
+          return okResponse({
+            ...result,
+            proposal: redacted.proposal!,
+            createdIssueKeys: result.createdIssueKeys.filter((k) => visibleKeys.has(k)),
+            alreadyCreatedIssueKeys: result.alreadyCreatedIssueKeys.filter((k) =>
+              visibleKeys.has(k)
+            ),
+            failedTasks: result.failedTasks.filter((t) => visibleTaskIds.has(t.taskId)),
+            ...(redacted.warnings.length > 0 ? { warnings: redacted.warnings } : {}),
+          });
+        }
         return okResponse(result);
       } catch (err) {
         return errorResponse(err);
