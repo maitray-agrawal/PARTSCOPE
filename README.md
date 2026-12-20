@@ -2,7 +2,7 @@
 
 > **One supplier change. Every engineering dependency. One evidence-backed decision.**
 
-**Release:** production v2.2.0 (Runs on Atlassian eligible)
+**Release:** production v2.3.0 (Runs on Atlassian eligible)
 
 PARTSCOPE is a Jira Cloud and Atlassian Rovo app for automotive engineering teams, release managers, and supplier quality leads who need to assess what breaks when a supplier discontinues or replaces a part. Instead of manually piecing together tickets, links, and outdated test notes across spreadsheets and email, engineers register a supplier part change, map its downstream components, vehicle variants, specifications, validation procedures, and quality investigations, surface missing, outdated, or conflicting evidence gaps, and turn findings into human-approved Jira remediation tasks.
 
