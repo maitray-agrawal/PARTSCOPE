@@ -10,7 +10,8 @@ import {
 } from '../../src/backend/resolvers/partscopeResolver';
 import type { JiraClient } from '../../src/backend/services/JiraIntegrationService';
 import type { JiraIssueRecord } from '../../src/engine/LiveJiraGraphBuilder';
-import App from '../../src/frontend/src/App';
+import App, { ErrorBoundary } from '../../src/frontend/src/App';
+import { DecisionRoom } from '../../src/frontend/src/screens/DecisionRoom';
 import type { PartscopeService } from '../../src/frontend/src/services';
 import { RESOLVER_OPERATIONS } from '../../src/shared/constants';
 import { PartscopeError } from '../../src/backend/errors';
@@ -689,6 +690,120 @@ describe('[ui-interaction] Guided LIVE Jira workflow, Impact Summary, and Clicka
       expect(
         screen.getByRole('button', { name: /Fill P-204 → P-204B example/i })
       ).toBeInTheDocument();
+    });
+  });
+
+  it('shows friendly Retry error on first-load failure, recovers via ErrorBoundary, and guides users when Rovo is disabled', async () => {
+    const user = userEvent.setup();
+    let listCalls = 0;
+    const flakyHarness = createLiveBackendHarness();
+    const flakyService: PartscopeService = {
+      ...flakyHarness.service,
+      getHealth: async () => ({
+        ok: false,
+        error: { code: 'INTERNAL_ERROR', message: 'Backend temporarily unavailable.' },
+      }),
+      listChanges: async () => {
+        listCalls += 1;
+        if (listCalls === 1) {
+          return {
+            ok: false,
+            error: {
+              code: 'INTERNAL_ERROR',
+              message: 'Request timed out waiting for the Jira backend.',
+            },
+          };
+        }
+        return flakyHarness.service.listChanges();
+      },
+    };
+
+    render(<App service={flakyService} serviceMode="forge" initialDataMode="LIVE" />);
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        /Request timed out waiting for the Jira backend/i
+      );
+    });
+    await user.click(screen.getByRole('button', { name: /^Retry$/i }));
+    await waitFor(() => {
+      expect(listCalls).toBe(2);
+      expect(screen.getByText(/No engineering changes registered/i)).toBeInTheDocument();
+    });
+
+    cleanup();
+
+    // ErrorBoundary catches unexpected render crash without blank screen
+    const origError = console.error;
+    console.error = () => {};
+    try {
+      const Boom = () => {
+        throw new Error('Unexpected UI crash');
+      };
+      render(
+        <ErrorBoundary>
+          <Boom />
+        </ErrorBoundary>
+      );
+      expect(screen.getByRole('alert')).toHaveTextContent(/Something went wrong/i);
+      expect(screen.getByRole('button', { name: /^Retry$/i })).toBeInTheDocument();
+    } finally {
+      console.error = origError;
+    }
+
+    cleanup();
+
+    // DecisionRoom guides user to Preview Rovo Context when rovo.isEnabled() throws
+    render(
+      <DecisionRoom
+        service={flakyHarness.service}
+        change={{
+          id: 'EC-ROVO-OFF',
+          changeReference: 'PCN-ROVO-OFF',
+          supplier: 'Acme',
+          oldComponentId: 'P-204',
+          proposedComponentId: 'P-204B',
+          summary: 'Test change',
+          status: 'ANALYZED',
+          mode: 'DEMO',
+          createdAt: '2026-12-19T00:00:00.000Z',
+          updatedAt: '2026-12-19T00:00:00.000Z',
+        }}
+        assessment={{
+          id: 'ASM-ROVO-OFF',
+          changeId: 'EC-ROVO-OFF',
+          rootComponentId: 'P-204',
+          mode: 'DEMO',
+          analyzedAt: '2026-12-19T00:00:00.000Z',
+          findings: [],
+          evidence: [],
+          summaryCounts: {
+            totalFindings: 0,
+            byNodeType: {
+              COMPONENT: 0,
+              VEHICLE_VARIANT: 0,
+              SPECIFICATION: 0,
+              VALIDATION_PROCEDURE: 0,
+              QUALITY_INVESTIGATION: 0,
+            },
+            byClassification: { CONFIRMED: 0, POTENTIAL: 0, UNKNOWN: 0 },
+            byEvidenceStatus: { CURRENT: 0, OUTDATED: 0, MISSING: 0, CONFLICTING: 0 },
+            evidenceGapCount: 0,
+          },
+          approvalStatus: 'PENDING',
+          createdJiraIssueKeys: [],
+          warnings: [],
+        }}
+        rovoChecker={async () => {
+          throw new Error('Rovo unavailable');
+        }}
+      />
+    );
+    await waitFor(() => {
+      expect(screen.getByText(/Rovo: Unavailable in current context/i)).toBeInTheDocument();
+      expect(screen.getByRole('status')).toHaveTextContent(
+        /Click Preview Rovo Context above/i
+      );
     });
   });
 });

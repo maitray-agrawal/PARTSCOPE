@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Component, useCallback, useEffect, useRef, useState, type ErrorInfo, type ReactNode } from 'react';
 import type {
   ApiError,
   AppHealthResponse,
@@ -77,6 +77,59 @@ async function fetchAssessmentsBounded(
   const workerCount = Math.min(concurrency, Math.max(changes.length, 0));
   await Promise.all(Array.from({ length: workerCount }, () => worker()));
   return results;
+}
+
+export interface ErrorBoundaryProps {
+  children: ReactNode;
+}
+
+interface ErrorBoundaryState {
+  hasError: boolean;
+  message: string;
+}
+
+/**
+ * Root React error boundary so unexpected render crashes or corrupt legacy
+ * records show a friendly recovery card instead of a blank screen.
+ */
+export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
+  public state: ErrorBoundaryState = { hasError: false, message: '' };
+
+  public static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+    return {
+      hasError: true,
+      message: error?.message || 'An unexpected UI error occurred.',
+    };
+  }
+
+  public componentDidCatch(_error: Error, _info: ErrorInfo): void {
+    // Error details stay inside the fallback card; no tenant data logged.
+  }
+
+  private handleReset = () => {
+    this.setState({ hasError: false, message: '' });
+  };
+
+  public render() {
+    if (this.state.hasError) {
+      return (
+        <div className="ps-app-shell">
+          <section className="ps-state-block ps-state-block--error" role="alert">
+            <h1 className="ps-state-block__title">Something went wrong</h1>
+            <p className="ps-state-block__message">
+              PARTSCOPE encountered an unexpected display error ({this.state.message}). Click Retry to reload the screen.
+            </p>
+            <div>
+              <button type="button" className="ps-btn ps-btn-primary" onClick={this.handleReset}>
+                Retry
+              </button>
+            </div>
+          </section>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
 }
 
 export interface AppProps {
@@ -260,8 +313,8 @@ export function App({
           current.id === assessment.id &&
           current.analyzedAt === assessment.analyzedAt &&
           current.approvalStatus === assessment.approvalStatus &&
-          current.createdJiraIssueKeys.length ===
-            assessment.createdJiraIssueKeys.length
+          (current.createdJiraIssueKeys?.length ?? 0) ===
+            (assessment.createdJiraIssueKeys?.length ?? 0)
         ) {
           return prev;
         }
@@ -503,7 +556,7 @@ export function App({
   const findingsReviewed = Boolean(activeCachedAssessment);
   const remediationDone = Boolean(
     activeCachedAssessment &&
-      activeCachedAssessment.createdJiraIssueKeys.length > 0
+      (activeCachedAssessment.createdJiraIssueKeys?.length ?? 0) > 0
   );
 
   const currentStep =

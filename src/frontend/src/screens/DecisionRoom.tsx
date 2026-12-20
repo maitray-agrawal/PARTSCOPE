@@ -894,6 +894,12 @@ export function DecisionRoom({
           </button>
         </div>
 
+        {rovoAvailability === 'unavailable' && !rovoNotice && (
+          <p className="ps-field__hint" style={{ marginTop: '10px' }} role="status">
+            Rovo is not enabled or available in this Jira context. Click{' '}
+            <strong>Preview Rovo Context</strong> above to inspect the exact read-only summary the agent receives.
+          </p>
+        )}
         {rovoNotice && (
           <div className="ps-alert-banner" role="status" style={{ marginTop: '12px' }}>
             {rovoNotice}

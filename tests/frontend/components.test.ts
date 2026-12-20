@@ -1,12 +1,18 @@
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { ErrorBoundary } from '../../src/frontend/src/App';
 import { ConfirmDialog } from '../../src/frontend/src/components/ConfirmDialog';
 import { EvidenceChip } from '../../src/frontend/src/components/EvidenceChip';
 import { FindingRow } from '../../src/frontend/src/components/FindingRow';
 import { StateBlock } from '../../src/frontend/src/components/StateBlock';
 import { StatusBadge } from '../../src/frontend/src/components/StatusBadge';
-import type { ImpactFinding } from '../../src/shared/types';
+import {
+  computeCockpitMetrics,
+  deriveSummaryCounts,
+  describeApiError,
+} from '../../src/frontend/src/utils/assessmentSelectors';
+import type { Assessment, EngineeringChange, ImpactFinding } from '../../src/shared/types';
 
 const frontendRequire = createRequire(
   path.resolve(process.cwd(), 'src/frontend/package.json')
@@ -170,5 +176,53 @@ describe('PARTSCOPE reusable UI components', () => {
     expect(openHtml).toContain('aria-modal="true"');
     expect(openHtml).toContain('decision support');
     expect(openHtml).toContain('Create Jira issues');
+  });
+
+  it('guards stale v2.0.0 assessment records missing newer fields, adds PERMISSION_DENIED guidance, and provides ErrorBoundary fallback', () => {
+    const legacyChange = {
+      id: 'EC-LEGACY-1',
+      changeReference: 'PCN-OLD-1',
+      supplier: 'Legacy Supplier',
+      oldComponentId: 'P-1',
+      proposedComponentId: 'P-2',
+      summary: 'Legacy change without mode or rootIssueKey',
+      status: 'ANALYZED',
+      createdAt: '2026-12-01T00:00:00.000Z',
+    } as unknown as EngineeringChange;
+    const legacyAssessment = {
+      id: 'ASM-LEGACY-1',
+      changeId: 'EC-LEGACY-1',
+      rootComponentId: 'P-1',
+      analyzedAt: '2026-12-01T00:00:00.000Z',
+      findings: undefined,
+      evidence: undefined,
+      createdJiraIssueKeys: undefined,
+      approvalStatus: 'PENDING',
+      warnings: undefined,
+    } as unknown as Assessment;
+
+    const counts = deriveSummaryCounts(legacyAssessment);
+    expect(counts.totalFindings).toBe(0);
+    const metrics = computeCockpitMetrics([legacyChange], {
+      'EC-LEGACY-1': legacyAssessment,
+    });
+    expect(metrics.createdRemediationCount).toBe(0);
+    expect(metrics.analyzedChanges).toBe(1);
+
+    const perm = describeApiError({
+      code: 'PERMISSION_DENIED',
+      message: 'Forbidden.',
+    });
+    expect(perm.message).toContain('Browse Projects');
+    expect(perm.message).toContain('Create Issues');
+    expect(perm.message).toContain('DEMO (Seeded Data)');
+
+    const boundaryState = ErrorBoundary.getDerivedStateFromError(
+      new Error('Corrupt record')
+    );
+    expect(boundaryState).toEqual({
+      hasError: true,
+      message: 'Corrupt record',
+    });
   });
 });

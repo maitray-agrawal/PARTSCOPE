@@ -49,17 +49,17 @@ export function deriveSummaryCounts(assessment: Assessment): AssessmentSummaryCo
     CONFLICTING: 0,
   };
 
-  for (const finding of assessment.findings) {
+  for (const finding of assessment.findings ?? []) {
     byNodeType[finding.node.type] += 1;
     byClassification[finding.classification] += 1;
   }
 
-  for (const ev of assessment.evidence) {
+  for (const ev of assessment.evidence ?? []) {
     byEvidenceStatus[ev.status] += 1;
   }
 
   return {
-    totalFindings: assessment.findings.length,
+    totalFindings: (assessment.findings ?? []).length,
     byNodeType,
     byClassification,
     byEvidenceStatus,
@@ -92,7 +92,7 @@ export function computeCockpitMetrics(
     potentialFindings += counts.byClassification.POTENTIAL;
     unknownFindings += counts.byClassification.UNKNOWN;
     evidenceGapCount += counts.evidenceGapCount;
-    for (const key of assessment.createdJiraIssueKeys) {
+    for (const key of assessment.createdJiraIssueKeys ?? []) {
       issueKeySet.add(key);
     }
   }
@@ -439,7 +439,7 @@ export function describeApiError(error?: ApiError): {
     case 'PERMISSION_DENIED':
       return {
         title: 'Permission required',
-        message: error.message,
+        message: `${error.message} Ask a Jira admin for Browse Projects or Create Issues access, or switch to DEMO (Seeded Data) to explore without Jira writes.`,
         code: error.code,
       };
     case 'ROVO_UNAVAILABLE':
